@@ -1,0 +1,43 @@
+{
+  "description": "Nemo AI — cross-platform floating personal AI assistant (hybrid: cloud brain, local hands)",
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0"
+  },
+  "main": "main.js",
+  "name": "nemo-ai",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder"
+  },
+  "version": "0.2.0",
+  "author": "Ahmed Ali",
+  "license": "MIT",
+  "build": {
+    "appId": "com.ahmedali.nemo-ai",
+    "productName": "Nemo AI",
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "src/assets/icon.png"
+    },
+    "mac": {
+      "target": "dmg",
+      "icon": "src/assets/icon.png",
+      "category": "public.app-category.productivity"
+    },
+    "linux": {
+      "target": "AppImage",
+      "icon": "src/assets/icon.png",
+      "category": "Utility"
+    }
+  }
+}
