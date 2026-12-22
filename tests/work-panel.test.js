@@ -16,16 +16,19 @@ const pass = (name) => { n += 1; console.log(`ok ${n} - ${name}`); };
 
 // Icon sits in chats bar between New Chat and Chats toggle
 const bar = html.slice(html.indexOf('chats-bar'), html.indexOf('panel-body'));
-assert.ok(bar.indexOf('newChatBtn') < bar.indexOf('workPanelBtn'), 'icon after new chat');
-assert.ok(bar.indexOf('workPanelBtn') < bar.indexOf('chatsToggle'), 'icon beside new chat');
+assert.ok(bar.indexOf('hamburgerBtn') < bar.indexOf('workPanelBtn'), 'hamburger beside panel icon');
+assert.ok(bar.indexOf('newChatBtn') < bar.indexOf('chatsToggle'), 'new chat above chats in menu');
+assert.ok(bar.includes('menuChatsList') && bar.includes('hamburger-arrow'), 'chats expand arrow');
+assert.ok(html.includes('id="splitDivider"'), 'draggable split divider');
 assert.ok(bar.includes('<rect x="3" y="4" width="18" height="16" rx="3"/>'), 'square panel icon');
 assert.ok(!html.includes('terminalBtn'), 'no terminal button in composer beside mic');
-pass('panel icon beside New Chat, removed from composer');
+pass('hamburger + panel icon, chats expand, split divider');
 
 // Work panel is a panel-body column after chat column (inline-end side)
 assert.ok(html.indexOf('chat-column') < html.indexOf('id="workPanel"'), 'side column after chat');
 assert.ok(html.indexOf('id="workPanel"') < html.indexOf('</main>'), 'inside panel');
-assert.ok(/body\.work-open \.work-panel \{ width:min\(420px/.test(css), 'split width');
+assert.ok(css.includes('width:var(--work-width'), 'split width variable');
+assert.ok(app.includes('nemo_split_ratio') && app.includes('splitDivider'), 'divider drag persist');
 assert.ok(/\[dir="rtl"\] \.work-toggle svg \{ transform:scaleX\(-1\)/.test(css), 'icon mirrors RTL');
 pass('split-screen side column, RTL/LTR mirrored');
 

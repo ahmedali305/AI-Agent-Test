@@ -1,5 +1,20 @@
 # Nemo AI — مساعدك الشخصي العائم
 
+## v0.7.5 — Universal code runner + code review
+
+- **Any existing language** (149-entry registry): fence-tag or content
+  detection, real installed interpreter/compiler auto-detected
+  (WindowsApps Python stub skipped), compile+run with stdin/timeout.
+- Missing runtime is never "unsupported": approval dialog offers
+  install (winget/choco/brew/apt), Docker, WSL, or online Judge0 —
+  online only with explicit privacy consent (code leaves the device).
+- **Code review panel**: errors detected with line:col and
+  «لو عملت كذا هتبقى صح» fix suggestions (Arabic/English), Clean Code
+  on request, diff of the proposed fix, apply + rerun verify loop.
+- Run/Review/Clean buttons on every code block; terminal selector
+  lists every language.
+
+
 ## v0.7.4 — Real browser + full terminal + delete-all chats
 Browser tabs are real Electron `<webview>` guests (not iframes), so
 YouTube/Google no longer render blank white from X-Frame-Options.

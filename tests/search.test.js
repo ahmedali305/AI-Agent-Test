@@ -81,10 +81,10 @@ function check(name, fn) { return Promise.resolve().then(fn).then(() => { passed
     const html = read('src/index.html');
     assert.ok(!html.includes('searchToggle'), 'no toggle button in HTML');
     assert.ok(!html.includes('search-toggle'), 'no toggle class in HTML');
-    // chats-bar: New Chat, work-panel icon (v0.7.3), then Chats — no search toggle
+    // chats-bar: hamburger menu (new chat + chats expand) beside panel icon — no search toggle
     const bar = html.match(/<section class="chats-bar"[\s\S]*?<\/section>/)[0];
     const ids = [...bar.matchAll(/id="(\w+)"/g)].map((m) => m[1]);
-    assert.deepStrictEqual(ids, ['newChatBtn', 'workPanelBtn', 'chatsToggle', 'chatsCount']);
+    assert.deepStrictEqual(ids, ['hamburgerBtn', 'hamburgerMenu', 'newChatBtn', 'chatsToggle', 'chatsCount', 'menuChatsList', 'menuDeleteAllChats', 'workPanelBtn']);
     assert.ok(!read('src/styles.css').includes('.search-toggle'), 'no toggle CSS');
     const app = read('src/app.js');
     assert.ok(!app.includes('syncSearchToggle'), 'no toggle wiring');

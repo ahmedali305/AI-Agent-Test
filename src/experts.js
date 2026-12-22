@@ -56,14 +56,21 @@
   }
   function extractCodeBlocks(text) {
     const blocks = [];
-    const re = /```([a-z0-9+#-]*)\n([\s\S]*?)```/gi;
+    const re = /```([^\s`]*)\n?([\s\S]*?)```/gi;
     let m;
     while ((m = re.exec(String(text || '')))) {
       blocks.push({ lang: (m[1] || '').toLowerCase(), code: m[2].replace(/\n$/, '') });
     }
     return blocks;
   }
-  function runnableLang(lang) {
+  function runnableLang(lang, code) {
+    /* v0.7.5: ANY existing language, not a fixed list. */
+    const L = (typeof window !== 'undefined' && window.NemoLanguages)
+      || (typeof globalThis !== 'undefined' && globalThis.NemoLanguages);
+    if (L) {
+      const r = L.resolve(lang, code || '');
+      return r.lang ? r.lang.id : null;
+    }
     if (['js', 'javascript', 'node', 'mjs'].includes(lang)) return 'javascript';
     if (['py', 'python'].includes(lang)) return 'python';
     return null;

@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('desktop', {
   captionLocalVision: (payload) => ipcRenderer.invoke('local-vision-caption', payload),
   localVisionStatus: () => ipcRenderer.invoke('local-vision-status'),
   runCode: (payload) => ipcRenderer.invoke('run-code', payload),
+  codeLanguages: () => ipcRenderer.invoke('code-languages'),
   projectWrite: (payload) => ipcRenderer.invoke('project-write', payload),
   projectApproveRun: (payload) => ipcRenderer.invoke('project-approve-run', payload),
   runShell: (payload) => ipcRenderer.invoke('run-shell', payload),

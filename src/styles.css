@@ -728,7 +728,7 @@ body.drag-over .panel { outline: 2px dashed var(--accent-2); outline-offset: -6p
 .work-panel { flex:none; width:0; min-width:0; overflow:hidden; visibility:hidden;
   border-inline-start:1px solid transparent; background:rgba(0,0,0,.35);
   display:flex; flex-direction:column; }
-body.work-open .work-panel { width:min(420px,52vw); visibility:visible;
+body.work-open .work-panel { width:var(--work-width, min(420px,52vw)); visibility:visible;
   border-inline-start-color:rgba(124,92,255,.45); }
 body.work-open .chat-column { min-width:320px; }
 body.settings-open .work-panel { display:none; }
@@ -871,11 +871,11 @@ body.settings-open .work-panel { display:none; }
 .msg { font-size:15px; line-height:1.65; }
 .code-wrap { direction:ltr; margin:8px 0; border:1px solid rgba(255,255,255,.14);
   border-radius:12px; overflow:hidden; background:#0d0d16; }
-.code-head { display:flex; align-items:center; gap:6px; padding:6px 10px;
+.code-head { display:flex; align-items:center; gap:6px; padding:6px 10px; flex-wrap:wrap;
   background:rgba(255,255,255,.07); font-size:12px; color:var(--muted); }
-.code-head .code-lang { flex:1; font-family:Consolas,monospace; text-transform:lowercase; }
+.code-head .code-lang { flex:1 1 auto; min-width:48px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-family:Consolas,monospace; }
 .code-head button { border:0; border-radius:7px; padding:4px 10px; cursor:pointer;
-  background:rgba(255,255,255,.1); color:var(--text); font-family:inherit; font-size:12px; }
+  background:rgba(255,255,255,.1); color:var(--text); font-family:inherit; font-size:12px; white-space:nowrap; flex:none; }
 .code-head button:hover { background:rgba(124,92,255,.45); }
 .msg .code-wrap pre.code-block { margin:0; border:0; border-radius:0;
   font-size:13.5px; line-height:1.65; padding:12px 14px;
@@ -965,3 +965,100 @@ body.work-open .work-panel { border-inline-start:1px solid rgba(124,92,255,.35);
 @media (prefers-reduced-motion: reduce) {
   .working-mascot, .working-pill::after { animation:none; }
 }
+
+/* v0.7.5 code review panel + diff */
+.review-pane{flex:1;min-height:0;display:flex;flex-direction:column}
+.review-pane.hidden{display:none}
+.review-body{flex:1;overflow:auto;padding:12px;font-size:13px;line-height:1.6}
+.review-issue{border:1px solid rgba(255,255,255,.12);border-inline-start:4px solid #f9e2af;border-radius:10px;padding:8px 10px;margin:8px 0;background:rgba(255,255,255,.04)}
+.review-issue.error{border-inline-start-color:#f38ba8}
+.review-issue.info{border-inline-start-color:#89b4fa}
+.review-issue .loc{font-family:ui-monospace,monospace;opacity:.75;direction:ltr;display:inline-block}
+.review-issue .fix{color:#a6e3a1}
+.review-actions{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.review-actions button{border:0;border-radius:999px;padding:7px 14px;cursor:pointer;background:rgba(124,92,255,.55);color:#fff;font:inherit}
+.review-diff{direction:ltr;text-align:left;font-family:ui-monospace,SFMono-Regular,monospace;font-size:12.5px;line-height:1.55;background:rgba(0,0,0,.35);border-radius:10px;padding:10px;overflow:auto;white-space:pre}
+.review-diff .add{background:rgba(166,227,161,.16);color:#c8f2c5;display:block}
+.review-diff .del{background:rgba(243,139,168,.16);color:#ffc4d1;display:block}
+.review-diff .same{opacity:.75;display:block}
+.review-ok{color:#a6e3a1;font-weight:600}
+
+.review-body{scrollbar-color:rgba(124,92,255,.6) transparent}
+.review-body::-webkit-scrollbar{width:8px}.review-body::-webkit-scrollbar-thumb{background:rgba(124,92,255,.55);border-radius:8px}
+
+/* v0.7.5 hamburger menu + draggable split divider */
+.hamburger-wrap{position:relative;flex:none}
+.hamburger-menu{position:absolute;top:calc(100% + 8px);inset-inline-start:0;z-index:60;
+  min-width:240px;max-width:min(320px,86vw);display:flex;flex-direction:column;gap:4px;
+  padding:8px;border-radius:14px;background:#1b1b2a;border:1px solid rgba(124,92,255,.4);
+  box-shadow:0 18px 44px rgba(0,0,0,.5)}
+.hamburger-menu.hidden{display:none}
+.hamburger-item{display:flex;align-items:center;gap:8px;width:100%;text-align:start;
+  border:0;border-radius:10px;padding:10px 12px;cursor:pointer;background:transparent;
+  color:var(--text);font:inherit;font-size:13.5px}
+.hamburger-item:hover{background:rgba(124,92,255,.22)}
+.hamburger-new{background:linear-gradient(140deg,var(--accent),#7c6cff);color:#fff;font-weight:700;justify-content:center}
+.hamburger-danger{color:#f38ba8}
+.hamburger-arrow{margin-inline-start:auto;transition:transform .18s ease}
+#chatsToggle[aria-expanded="true"] .hamburger-arrow{transform:rotate(180deg)}
+.menu-chats-list{display:flex;flex-direction:column;gap:2px;max-height:260px;overflow:auto;
+  padding-inline-start:10px;border-inline-start:2px solid rgba(124,92,255,.35)}
+.menu-chats-list.hidden{display:none}
+.menu-chat-item{border:0;background:transparent;color:var(--text);font:inherit;font-size:13px;
+  text-align:start;padding:8px 10px;border-radius:8px;cursor:pointer;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.menu-chat-item:hover,.menu-chat-item.active{background:rgba(124,92,255,.22)}
+.split-divider{flex:none;width:10px;margin:0 -5px;z-index:30;cursor:col-resize;
+  display:flex;align-items:center;justify-content:center;touch-action:none}
+.split-divider.hidden{display:none}
+.split-divider::after{content:"";width:4px;height:64px;border-radius:999px;
+  background:rgba(124,92,255,.55)}
+.split-divider:hover::after,.split-divider:focus-visible::after{background:var(--accent-2)}
+body.split-dragging{cursor:col-resize;user-select:none}
+body.split-dragging iframe,body.split-dragging webview{pointer-events:none}
+@media (max-width:640px){body.work-open .chat-column{min-width:240px}}
+
+/* v0.7.5 sidebar (ChatGPT/Claude style): ☰ toggles, inside new
+   chat + chats expand/collapse, select opens, ☰ again hides. */
+.hamburger-menu{position:fixed;top:118px;bottom:14px;inset-inline-start:12px;
+  width:min(272px,84vw);max-width:84vw;z-index:70;overflow:auto;
+  transform:translateX(0);transition:transform .22s ease,opacity .22s ease}
+.hamburger-menu.hidden{display:flex;opacity:0;pointer-events:none;
+  transform:translateX(calc(-1 * (100% + 24px)))}
+[dir="rtl"] .hamburger-menu.hidden{transform:translateX(calc(100% + 24px))}
+.menu-chat-item{direction:auto;unicode-bidi:plaintext;text-align:start}
+.menu-chats-list{padding-inline-start:0;border-inline-start:0;min-width:0}
+.menu-chat-item{width:100%;max-width:100%;box-sizing:border-box;min-width:0}
+.hamburger-item{min-width:0;box-sizing:border-box}
+
+/* v0.7.5 working indicator: centered top overlay, clear contrast,
+   animated typing dots (Ahmed: faint «بيفكر» was hard to see). */
+.working-bubble{position:fixed;top:14px;inset-inline:0;width:fit-content;margin-inline:auto;
+  z-index:90;display:flex;align-items:center;gap:10px;
+  padding:8px 16px 8px 10px;border-radius:999px;
+  background:rgba(24,20,46,.96);border:1.5px solid rgba(167,139,250,.85);
+  box-shadow:0 10px 34px rgba(0,0,0,.55),0 0 0 4px rgba(124,92,255,.18);
+  max-width:min(92vw,460px)}
+.working-mascot{width:40px;height:40px;border:2px solid #2dd4bf;flex:none}
+.working-pill{background:transparent;border:0;padding:0;color:#ffffff;
+  font-size:15px;font-weight:800;letter-spacing:.1px;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.working-pill::after{display:none}
+.working-dots{display:inline-flex;gap:5px;align-items:center;flex:none}
+.working-dots i{width:8px;height:8px;border-radius:50%;background:#2dd4bf;
+  animation:working-dot 1.05s ease-in-out infinite}
+.working-dots i:nth-child(2){animation-delay:.16s;background:#a78bfa}
+.working-dots i:nth-child(3){animation-delay:.32s;background:#f472b6}
+@keyframes working-dot{0%,100%{transform:translateY(0);opacity:.45}
+  45%{transform:translateY(-6px);opacity:1}}
+@media (prefers-reduced-motion:reduce){.working-dots i{animation:none;opacity:1}}
+.menu-chat-item{direction:inherit;unicode-bidi:normal;text-align:start}
+.menu-chat-item{color:#eceaff;font-weight:600;font-size:13.5px}
+.menu-chat-item:hover,.menu-chat-item.active{color:#ffffff}
+.menu-chat-item{line-height:1.55;min-height:36px;padding-block:7px}
+.hamburger-menu{scrollbar-width:thin;scrollbar-color:#4c3f8f transparent}
+.hamburger-menu::-webkit-scrollbar{width:8px}
+.hamburger-menu::-webkit-scrollbar-thumb{background:#4c3f8f;border-radius:99px}
+/* Hidden sidebar must never intercept clicks/keys (delete-all bug) */
+.hamburger-menu.hidden{visibility:hidden;pointer-events:none}
+.hamburger-menu{visibility:visible}

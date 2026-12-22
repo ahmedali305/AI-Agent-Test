@@ -2,6 +2,8 @@ const { app, BrowserWindow, ipcMain, screen, shell, session, dialog, net, clipbo
 const { fork } = require('child_process');
 const NemoSearch = require('./src/search.js');
 const LocalWhisper = require('./src/local-whisper.js');
+const Languages = require('./src/languages.js');
+const UniversalRunner = require('./src/universal-runner.js');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
@@ -563,75 +565,97 @@ ipcMain.handle('local-vision-caption', async (_e, payload = {}) => {
 });
 
 
-/* Code sandbox (v0.7.1): JS in isolated vm child (no fs/network),
-   Python via python3/python -I with timeout in a temp dir. */
+/* Universal code runner (v0.7.5): ANY existing language.
+   JS stays in the isolated vm sandbox; every other language runs
+   through src/universal-runner.js with explicit approval. Missing
+   runtime -> approval dialog offers install (winget/choco/brew/apt),
+   Docker, WSL, or online judge (privacy consent, code leaves the
+   device only then). Never "unsupported language". */
+function runJsSandbox(code) {
+  return new Promise((resolve) => {
+    const child = fork(path.join(__dirname, 'src', 'code-runner.js'), [], {
+      execPath: process.execPath,
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    });
+    let settled = false;
+    const done = (r) => { if (!settled) { settled = true; clearTimeout(timer); resolve(r); } };
+    const timer = setTimeout(() => { child.kill(); done({ ok: false, error: 'timeout (3s)' }); }, 4000);
+    child.on('message', (msg) => { child.kill(); done(msg); });
+    child.on('exit', () => done({ ok: false, error: 'sandbox worker exited (async error or import)' }));
+    child.on('error', () => done({ ok: false, error: 'sandbox worker error' }));
+    child.send({ id: 1, code });
+  });
+}
+ipcMain.handle('code-languages', async () => ({
+  ok: true, count: Languages.count,
+  languages: Languages.LANGS.map((l) => ({ id: l.id, name: l.name, ext: l.ext, kind: l.kind })),
+}));
 ipcMain.handle('run-code', async (_e, payload = {}) => {
-  const code = String(payload.code || '').slice(0, 50000);
+  const code = String(payload.code || '').slice(0, 100000);
   if (!code.trim()) return { ok: false, error: 'empty code' };
-  if (payload.lang === 'javascript') {
-    return new Promise((resolve) => {
-      const child = fork(path.join(__dirname, 'src', 'code-runner.js'), [], {
-        execPath: process.execPath,
-        env: { ELECTRON_RUN_AS_NODE: '1' },
-        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-      });
-      let settled = false;
-      const done = (r) => { if (!settled) { settled = true; clearTimeout(timer); resolve(r); } };
-      const timer = setTimeout(() => { child.kill(); done({ ok: false, error: 'timeout (3s)' }); }, 4000);
-      child.on('message', (msg) => { child.kill(); done(msg); });
-      child.on('exit', () => done({ ok: false, error: 'sandbox worker exited (async error or import)' }));
-      child.on('error', () => done({ ok: false, error: 'sandbox worker error' }));
-      child.send({ id: 1, code });
-    });
+  const resolved = Languages.resolve(payload.lang, code);
+  const lang = resolved.lang;
+  if (!lang) {
+    return { ok: false, error: 'unknown-language', lang: null,
+      guidance: Languages.guidance(null, process.platform)
+        + (resolved.tag ? ' (tag: ' + resolved.tag + ')' : '') };
   }
-  if (payload.lang === 'python') {
-    /* Python is NOT a true sandbox: same approval as Shell. */
-    const { dialog } = require('electron');
+  const markup = UniversalRunner.runMarkup(lang, code);
+  if (markup) return { ...markup, name: lang.name, detected: resolved.source };
+  if (lang.id === 'javascript' && !payload.fullNode) {
+    const r = await runJsSandbox(code);
+    return { ...r, lang: 'javascript', name: 'JavaScript', runtime: 'Nemo JS sandbox' };
+  }
+  const plan = UniversalRunner.plan(lang);
+  const ask = async (message, detail, buttons) => {
     const choice = await dialog.showMessageBox(win, {
-      type: 'warning', buttons: ['Run', 'Cancel'], defaultId: 1, cancelId: 1,
-      title: 'Nemo Terminal', message: 'Run this Python code on your device?',
-      detail: code.slice(0, 1000),
+      type: 'warning', buttons, defaultId: buttons.length - 1,
+      cancelId: buttons.length - 1, title: 'Nemo Terminal', message, detail,
     });
-    if (choice.response !== 0) return { ok: false, error: 'cancelled by user' };
-    const { spawn } = require('child_process');
-    const os = require('os');
-    /* Real installs only: WindowsApps python.exe is a Store stub
-       that prints "Python was not found" — skip it (Ahmed live). */
-    const candidates = process.platform === 'win32'
-      ? [{ bin: 'py', args: ['-3'] },
-        ...['312', '311', '310', '313'].flatMap((v) => [
-          { bin: path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Python', 'Python' + v, 'python.exe'), args: [] },
-          { bin: 'C:\\Python' + v + '\\python.exe', args: [] },
-        ]),
-        { bin: 'python', args: [] }, { bin: 'python3', args: [] }]
-      : [{ bin: 'python3', args: [] }, { bin: 'python', args: [] }];
-    for (const cand of candidates) {
-      if (cand.bin.includes('\\') && !fs.existsSync(cand.bin)) continue;
-      const result = await new Promise((resolve) => {
-        let out = ''; let err = '';
-        const child = spawn(cand.bin, [...cand.args, '-I', '-c', code], {
-          cwd: os.tmpdir(), timeout: 5000,
-          env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
-        });
-        child.stdout.on('data', (d) => { out += d; });
-        child.stderr.on('data', (d) => { err += d; });
-        child.on('error', () => resolve(null));
-        child.on('close', (exitCode) => {
-          const combined = out + err;
-          if (/Python was not found|run without arguments to install/i.test(combined)) {
-            return resolve(null); // WindowsApps stub — try next
-          }
-          resolve({
-            ok: exitCode === 0, output: out.slice(0, 8000),
-            error: exitCode === 0 ? undefined : err.slice(0, 1000) || ('exit ' + exitCode),
-          });
-        });
-      });
-      if (result) return result;
-    }
-    return { ok: false, error: 'Python is not installed (Windows Store stub only). Install it from python.org (tick "Add python.exe to PATH") or run: winget install Python.Python.3.12 — then restart Nemo.' };
+    return choice.response;
+  };
+  if (plan.local) {
+    /* Approval is decided HERE, never trusted from the renderer. */
+    const r = await ask('Run this ' + lang.name + ' code on your device?',
+      'Runtime: ' + plan.runtime + '\n\n' + code.slice(0, 4000)
+      + (code.length > 4000 ? '\n… (' + code.length + ' chars total)' : ''),
+      ['Run', 'Cancel']);
+    if (r !== 0) return { ok: false, error: 'cancelled by user', lang: lang.id };
+    const ran = await UniversalRunner.runLocal(lang, code,
+      { stdin: payload.stdin, timeout: payload.timeout });
+    return { ...ran, name: lang.name, detected: resolved.source };
   }
-  return { ok: false, error: 'unsupported language' };
+  /* Missing runtime: offer every route, approval-gated. */
+  const options = [];
+  if (plan.install && !plan.install.managerMissing) options.push(['install', 'Install ' + lang.name + ' (' + plan.install.display + ')']);
+  if (plan.docker) options.push(['docker', 'Run in Docker (' + plan.dockerImage + ')']);
+  if (plan.wsl) options.push(['wsl', 'Run in WSL']);
+  if (plan.judge) options.push(['online', 'Run online — sends code to Judge0']);
+  options.push(['cancel', 'Cancel']);
+  const detail = lang.name + ' runtime is not installed on this device.\n\n'
+    + plan.guidance + '\n\nOnline run sends your code to ce.judge0.com — '
+    + 'choose it only if you agree to share this code.';
+  const pick = await ask('No ' + lang.name + ' runtime found — how should Nemo run it?',
+    detail, options.map(([, label]) => label));
+  const route = (options[pick] || ['cancel'])[0];
+  if (route === 'cancel') return { ok: false, error: 'cancelled by user', lang: lang.id,
+    missing: true, guidance: plan.guidance, plan };
+  if (route === 'install') {
+    const installed = await UniversalRunner.installRuntime(lang);
+    if (!installed.ok) return { ...installed, lang: lang.id, name: lang.name,
+      guidance: plan.guidance };
+    const ran = await UniversalRunner.runLocal(lang, code,
+      { stdin: payload.stdin, timeout: payload.timeout });
+    return { ...ran, name: lang.name, installed: plan.install.display };
+  }
+  if (route === 'docker') return { ...(await UniversalRunner.runDocker(lang, code,
+    { stdin: payload.stdin, timeout: payload.timeout })), name: lang.name };
+  if (route === 'wsl') return { ...(await UniversalRunner.runWsl(lang, code,
+    { stdin: payload.stdin, timeout: payload.timeout })), name: lang.name };
+  if (route === 'online') return { ...(await UniversalRunner.runOnline(lang, code,
+    { stdin: payload.stdin, onlineConsent: true })), name: lang.name };
+  return { ok: false, error: 'cancelled by user', lang: lang.id, guidance: plan.guidance };
 });
 
 

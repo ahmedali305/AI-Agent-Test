@@ -32,6 +32,8 @@ const FileMaker = window.NemoFileMaker;
 const Encyclopedia = window.NemoEncyclopedia;
 const Simulations = window.NemoSimulations;
 const Projects = window.NemoProjects;
+const Languages = window.NemoLanguages;
+const CodeReview = window.NemoCodeReview;
 /* Reply language (v0.5.1, Ahmed): every RESULT follows the language
    he typed/spoke in, independent of app UI language. rt() = result
    strings in the reply language; t() = UI chrome in app language.
@@ -285,7 +287,7 @@ function makeImageDownloadButton(dataUrl) {
    code was scrambled by bidi). Inline `code` likewise. */
 function renderRichText(div, text) {
   div.textContent = '';
-  const parts = String(text || '').split(/```([a-z0-9+#-]*)\n?([\s\S]*?)```/gi);
+  const parts = String(text || '').split(/```([^\s`]*)\n?([\s\S]*?)```/gi);
   // split with 2 capture groups: [text, lang, code, text, lang, code...]
   for (let i = 0; i < parts.length; i += 1) {
     if (i % 3 === 1) continue; // lang group
@@ -296,7 +298,10 @@ function renderRichText(div, text) {
       wrap.className = 'code-wrap'; wrap.dir = 'ltr';
       const head = document.createElement('div'); head.className = 'code-head';
       const langEl = document.createElement('span');
-      langEl.className = 'code-lang'; langEl.textContent = lang;
+      langEl.className = 'code-lang';
+      const resolvedLang = Languages ? Languages.resolve(lang, code) : null;
+      langEl.textContent = resolvedLang && resolvedLang.lang
+        ? resolvedLang.lang.name : lang;
       const copyBtn = document.createElement('button');
       copyBtn.type = 'button'; copyBtn.textContent = '📋 Copy';
       copyBtn.addEventListener('click', async () => {
@@ -309,12 +314,17 @@ function renderRichText(div, text) {
           new Blob([code], { type: 'text/plain' }), code);
       });
       head.append(langEl, copyBtn, expandBtn);
-      if (Experts.runnableLang(lang) || lang === 'code') {
-        const runBtn = document.createElement('button');
-        runBtn.type = 'button'; runBtn.textContent = '▶ Run';
-        runBtn.addEventListener('click', () => executeCodeBlock({ lang, code }));
-        head.appendChild(runBtn);
-      }
+      /* v0.7.5: Run/Review/Clean on EVERY code block, any language. */
+      const runBtn = document.createElement('button');
+      runBtn.type = 'button'; runBtn.textContent = rt('runBtn');
+      runBtn.addEventListener('click', () => executeCodeBlock({ lang, code }));
+      const reviewBtn = document.createElement('button');
+      reviewBtn.type = 'button'; reviewBtn.textContent = rt('reviewBtn');
+      reviewBtn.addEventListener('click', () => openCodeReview({ lang, code }));
+      const cleanBtn = document.createElement('button');
+      cleanBtn.type = 'button'; cleanBtn.textContent = rt('cleanBtn');
+      cleanBtn.addEventListener('click', () => openCodeReview({ lang, code }, { clean: true }));
+      head.append(runBtn, reviewBtn, cleanBtn);
       const pre = document.createElement('pre');
       pre.className = 'code-block'; pre.dir = 'ltr';
       pre.textContent = code;
@@ -531,12 +541,11 @@ function attachRegenerate(div) {
   div.after(row);
 }
 
-/* ▶ Run code (v0.7.1): JS/Python sandbox, output shown, one
-   auto-fix loop via the brain on error. */
+/* ▶ Run code (v0.7.5): any language, output in terminal tab,
+   errors open the review panel with where + fix suggestion. */
 function attachRunCode(div, text) {
-  if (div.querySelector('.code-wrap')) return; // header ▶ Run already there
-  const blocks = Experts.extractCodeBlocks(text)
-    .filter((b) => Experts.runnableLang(b.lang));
+  if (div.querySelector('.code-wrap')) return; // header buttons already there
+  const blocks = Experts.extractCodeBlocks(text);
   if (!blocks.length || !window.desktop || !window.desktop.runCode) return;
   const row = document.createElement('div'); row.className = 'regen-row';
   const btn = document.createElement('button');
@@ -544,34 +553,12 @@ function attachRunCode(div, text) {
   btn.textContent = '▶ Run';
   btn.addEventListener('click', async () => {
     btn.disabled = true; btn.textContent = '⏳';
-    const block = blocks[0];
-    const lang = Experts.runnableLang(block.lang);
-    await showWorkPanel('terminal', { newTab: true, title: 'Terminal · ' + lang });
-    $('terminalLang').value = lang;
-    $('terminalInput').value = block.code.split('\n')[0].slice(0, 120);
-    $('terminalOutput').textContent += '\n$ ' + block.code + '\n';
-    let result = await window.desktop.runCode({ lang, code: block.code });
-    let note = '';
-    if (!result.ok) {
-      try {
-        const agent = routeAgent(block.code);
-        const fix = await askBrain(agent,
-          'Fix this ' + lang + ' code. Error: ' + result.error
-          + '\nReply with ONLY the corrected code in one fenced block.\n```' + lang + '\n'
-          + block.code + '\n```', null, [], null, '', false, null, currentReplyLang);
-        const fixed = Experts.extractCodeBlocks(fix.text)[0];
-        if (fixed) {
-          result = await window.desktop.runCode({ lang, code: fixed.code });
-          note = '\n— auto-fixed code —\n' + fixed.code;
-        }
-      } catch (_) {}
-    }
+    const result = await executeCodeBlock(blocks[0]);
     const out = document.createElement('pre');
     out.className = 'code-output'; out.dir = 'ltr';
     out.textContent = (result.ok ? '✅ ' : '❌ ')
-      + (result.output || '') + (result.error ? '\n' + result.error : '') + note;
-    $('terminalOutput').textContent += out.textContent + '\n';
-    $('terminalOutput').scrollTop = $('terminalOutput').scrollHeight;
+      + (result.output || '') + (result.error ? '\n' + result.error : '')
+      + (result.guidance ? '\n' + result.guidance : '');
     row.after(out);
     btn.disabled = false; btn.textContent = '▶ Run';
     smoothScrollToBottom();
@@ -2325,7 +2312,7 @@ function renderWorkTabs() {
       const img = document.createElement('img');
       img.className = 'tab-favicon'; img.src = tab.favicon; img.alt = '';
       icon.appendChild(img);
-    } else icon.textContent = tab.type === 'terminal' ? '💻' : '🌐';
+    } else icon.textContent = tab.type === 'terminal' ? '💻' : tab.type === 'review' ? '🔍' : '🌐';
     const title = document.createElement('span');
     title.className = 'tab-title'; title.textContent = tab.title; title.title = tab.title;
     const close = document.createElement('button');
@@ -2356,13 +2343,16 @@ function renderWorkTabs() {
 }
 function applyWorkTab(tab) {
   const term = tab.type === 'terminal';
+  const review = tab.type === 'review';
   $('terminalPane').classList.toggle('hidden', !term);
-  $('previewPane').classList.toggle('hidden', term);
+  $('previewPane').classList.toggle('hidden', term || review);
+  if ($('reviewPane')) $('reviewPane').classList.toggle('hidden', !review);
+  if (review) { renderCodeReview(tab); renderWorkTabs(); return; }
   if (term) {
     const d = tab.data || {};
     if (d.html) $('terminalOutput').innerHTML = d.html;
     else $('terminalOutput').textContent = d.output
-      || '$ Nemo Terminal — JS/Python sandbox, real shells in the selector.\n';
+      || '$ Nemo Terminal — any language, real shells in the selector.\n';
     $('terminalInput').value = d.input || '';
     if (d.lang) $('terminalLang').value = d.lang;
     tab.history = d.history || tab.history || [];
@@ -2399,7 +2389,7 @@ function createWorkTab(type, title, data) {
     if (nums.length) tabTitle = 'Terminal ' + (Math.max(...nums) + 1);
   }
   const tab = { id: workTabSeq, type, title: tabTitle,
-    browser: type === 'preview' && !data, url: '', data: data || null };
+    browser: type === 'preview' && !data, url: '', data: data || null, review: type === 'review' ? data : null };
   workTabs.push(tab);
   activeWorkTabId = tab.id;
   applyWorkTab(tab);
@@ -2442,6 +2432,7 @@ async function setWorkPanelOpen(open, tab) {
   if (window.desktop && window.desktop.setWorkPanel) {
     try { await window.desktop.setWorkPanel(workPanelOpen, document.documentElement.dir || 'rtl'); } catch (_) {}
   }
+  if (typeof applySplitRatio === 'function') applySplitRatio();
   if (workPanelOpen && activeWorkTab() && activeWorkTab().type === 'terminal') $('terminalInput').focus();
   return workPanelOpen;
 }
@@ -2833,8 +2824,15 @@ async function runTerminal() {
   if (code === 'clear' || code === 'cls') { $('terminalOutput').innerHTML = ''; return; }
   /* Real shells echo the command themselves; only sandbox modes
      need the renderer-side prompt echo (else duplicated lines). */
-  if (['javascript', 'python', 'shell'].includes(lang)) {
+  if (['javascript', 'python', 'shell'].includes(lang) || lang.startsWith('lang:')) {
     terminalAppend(tab, ($('terminalPrompt').textContent || '$') + ' ' + code + '\n');
+  }
+  if (lang.startsWith('lang:')) {
+    /* v0.7.5: any language from the terminal selector. */
+    const result = await executeCodeBlock(
+      { lang: lang.slice(5), code }, { reuseTab: true, noReview: true });
+    if (!result.ok) openCodeReview({ lang: lang.slice(5), code }, { result });
+    return;
   }
   if (lang === 'javascript' || lang === 'python') {
     const result = window.desktop && window.desktop.runCode
@@ -2876,6 +2874,16 @@ async function populateShellSelector() {
       opt.value = shell.id; opt.textContent = shell.label;
       select.appendChild(opt);
     });
+    if (Languages) {
+      const group = document.createElement('optgroup');
+      group.label = '🌍 ' + Languages.count + ' languages';
+      for (const l of Languages.LANGS) {
+        const opt = document.createElement('option');
+        opt.value = 'lang:' + l.id; opt.textContent = l.name;
+        group.appendChild(opt);
+      }
+      select.appendChild(group);
+    }
     if (shells.length) select.value = shells[0].id;
   } catch (_) {}
 }
@@ -2918,7 +2926,7 @@ if ($('workPanelBtn')) {
     const tab = activeWorkTab();
     if (!tab || tab.type !== 'terminal') return;
     const shell = $('terminalLang').value;
-    if (!['javascript', 'python', 'shell'].includes(shell)) {
+    if (!['javascript', 'python', 'shell'].includes(shell) && !shell.startsWith('lang:')) {
       tab.sessionStarted = false;
       await ensureTerminalSession(tab, shell);
     }
@@ -3183,33 +3191,183 @@ async function handleDeepResearch(text, bubble, agent) {
   finalizeAssistant(bubble, reply, { sources, confidence: Search.confidenceFor(sources).level });
 }
 
-/* Run-code intent (v0.7.4): «رن انت الكود» executes the provided or
-   last code block in a terminal tab and shows real output — never
-   a refusal. How-to questions stay chat (guarded by caller). */
-async function executeCodeBlock(block) {
-  const lang = Experts.runnableLang(block.lang) || 'javascript';
-  await showWorkPanel('terminal', { newTab: true, title: 'Terminal · ' + lang });
-  $('terminalLang').value = lang;
-  const tab = activeWorkTab();
-  terminalAppend(tab, '$ ' + block.code + '\n');
-  let result = window.desktop && window.desktop.runCode
-    ? await window.desktop.runCode({ lang, code: block.code })
-    : { ok: false, error: 'sandbox needs the desktop app' };
-  terminalAppend(tab, (result.ok ? '✅ ' : '❌ ')
-    + (result.output || '') + (result.error ? '\n' + result.error : '') + '\n');
-  return result;
-}
-async function handleRunCodeIntent(text, bubble) {
-  setWorkingStatus(bubble, rt('workingRunning'));
-  let blocks = Experts.extractCodeBlocks(text)
-    .filter((b) => Experts.runnableLang(b.lang) || !b.lang);
+/* Run-code intent (v0.7.5): ANY language. «رن انت الكود» executes
+   the provided or last code block; errors show where + fix. */
+function lastCodeBlocks(text) {
+  let blocks = Experts.extractCodeBlocks(text || '');
   if (!blocks.length) {
     const msgs = (activeChat && activeChat.messages) || [];
     for (let i = msgs.length - 1; i >= 0 && !blocks.length; i -= 1) {
-      blocks = Experts.extractCodeBlocks(msgs[i].text || '')
-        .filter((b) => Experts.runnableLang(b.lang) || !b.lang);
+      blocks = Experts.extractCodeBlocks(msgs[i].text || '');
     }
   }
+  return blocks;
+}
+async function executeCodeBlock(block, opts) {
+  const o = opts || {};
+  const resolved = Languages ? Languages.resolve(block.lang, block.code) : null;
+  const lang = resolved && resolved.lang;
+  const name = lang ? lang.name : (block.lang || 'code');
+  if (lang && lang.kind === 'markup' && lang.id === 'html') {
+    previewContent('preview.html', new Blob([block.code], { type: 'text/html' }), block.code);
+    return { ok: true, output: '👁 HTML preview', lang: 'html', name };
+  }
+  await showWorkPanel('terminal', { newTab: !o.reuseTab, title: 'Terminal · ' + name });
+  const tab = activeWorkTab();
+  terminalAppend(tab, '$ [' + name + '] ' + block.code.split('\n')[0].slice(0, 120) + '\n');
+  let result = window.desktop && window.desktop.runCode
+    ? await window.desktop.runCode({ lang: block.lang, code: block.code, stdin: o.stdin })
+    : { ok: false, error: 'runner needs the desktop app' };
+  terminalAppend(tab, (result.ok ? '✅ ' : '❌ ')
+    + (result.output || '') + (result.error ? '\n' + result.error : '')
+    + (result.guidance ? '\n' + result.guidance : '')
+    + (result.runtime ? '\n[' + result.runtime + ']' : '') + '\n');
+  if (!result.ok && !o.noReview && result.error !== 'cancelled by user') {
+    openCodeReview(block, { result });
+  }
+  return result;
+}
+/* Code review panel (v0.7.5): problems where + «لو عملت كذا هتبقى
+   صح», diff of the proposed fix, apply + rerun verify loop. */
+function reviewText(key) { return rt(key); }
+function openCodeReview(block, opts) {
+  const o = opts || {};
+  const resolved = Languages ? Languages.resolve(block.lang, block.code) : null;
+  const lang = resolved && resolved.lang;
+  const data = { block, langId: lang ? lang.id : (block.lang || ''),
+    name: lang ? lang.name : (block.lang || 'code'),
+    result: o.result || null, clean: Boolean(o.clean),
+    proposed: null, status: '' };
+  if (data.clean && CodeReview) {
+    data.proposed = CodeReview.cleanCode(data.langId, block.code);
+  }
+  const tab = createWorkTab('review', '🔍 ' + data.name, data);
+  setWorkPanelOpen(true);
+  return tab;
+}
+function renderCodeReview(tab) {
+  const body = $('reviewBody'); if (!body || !tab.review) return;
+  const d = tab.review;
+  $('reviewTitle').textContent = '🔍 ' + d.name + ' — '
+    + rt('codeReview');
+  body.innerHTML = '';
+  const issues = CodeReview ? CodeReview.analyze(d.langId, d.block.code) : [];
+  if (d.result && !d.result.ok && d.result.error
+      && d.result.error !== 'cancelled by user' && CodeReview) {
+    issues.unshift(CodeReview.runtimeIssue(d.result));
+    if (d.result.guidance) issues.push(CodeReview.guidanceIssue(d.result.guidance));
+  }
+  const head = document.createElement('div');
+  head.innerHTML = issues.length
+    ? '<strong>' + issues.length + '</strong> '
+      + rt('problemsFound')
+    : '<span class="review-ok">✅ ' + rt('noProblems') + '</span>';
+  body.appendChild(head);
+  for (const it of issues) {
+    const el = document.createElement('div');
+    el.className = 'review-issue ' + it.severity;
+    const loc = document.createElement('span'); loc.className = 'loc';
+    loc.textContent = (it.severity === 'error' ? '❌ ' : it.severity === 'warn' ? '⚠️ ' : 'ℹ️ ')
+      + 'line ' + it.line + ':' + it.col + ' · ' + it.code;
+    const msg = document.createElement('div');
+    msg.textContent = currentReplyLang === 'ar' && it.messageAr ? it.messageAr : it.message;
+    const fix = document.createElement('div'); fix.className = 'fix';
+    fix.textContent = '💡 ' + rt('ifYouDoThis')
+      + (currentReplyLang === 'ar' && it.fixAr ? it.fixAr : it.fix);
+    el.append(loc, msg, fix);
+    body.appendChild(el);
+  }
+  if (d.status) {
+    const st = document.createElement('div'); st.className = 'review-ok';
+    st.textContent = d.status; body.appendChild(st);
+  }
+  const actions = document.createElement('div'); actions.className = 'review-actions';
+  const mkBtn = (label, fn) => {
+    const b = document.createElement('button'); b.type = 'button';
+    b.textContent = label; b.addEventListener('click', fn); actions.appendChild(b);
+    return b;
+  };
+  mkBtn('▶ ' + rt('runTest'), async () => {
+    d.result = await executeCodeBlock(d.block, { noReview: true });
+    d.status = d.result.ok ? '✅ ' + rt('passed')
+      : '❌ ' + rt('stillFailing');
+    activateWorkTab(tab.id); renderCodeReview(tab);
+  });
+  mkBtn('🧹 Clean Code', () => {
+    d.proposed = CodeReview.cleanCode(d.langId, d.block.code);
+    renderCodeReview(tab);
+  });
+  mkBtn('🛠 ' + rt('fixVerify'), async (e) => {
+    e.target.disabled = true;
+    await fixAndVerify(tab, issues);
+    e.target.disabled = false;
+  });
+  if (d.proposed && d.proposed !== d.block.code) {
+    mkBtn('✅ ' + rt('applyFix'), async () => {
+      d.block = { ...d.block, code: d.proposed };
+      d.proposed = null;
+      d.result = await executeCodeBlock(d.block, { noReview: true });
+      d.status = d.result.ok ? '✅ ' + rt('verifiedOk')
+        : '❌ ' + rt('stillFailing');
+      activateWorkTab(tab.id); renderCodeReview(tab);
+    });
+    mkBtn('📋 ' + rt('copyFixed'), async () => {
+      if (await copyPlainText(d.proposed)) showToast(rt('copiedToast'));
+    });
+  }
+  body.appendChild(actions);
+  if (d.proposed) {
+    const title = document.createElement('div');
+    title.innerHTML = '<strong>Diff</strong> — '
+      + rt('proposedChange');
+    body.appendChild(title);
+    const diff = document.createElement('div'); diff.className = 'review-diff';
+    for (const op of CodeReview.diffLines(d.block.code, d.proposed)) {
+      const row = document.createElement('span');
+      row.className = op.type;
+      row.textContent = (op.type === 'add' ? '+ ' : op.type === 'del' ? '- ' : '  ')
+        + op.text;
+      diff.appendChild(row);
+    }
+    body.appendChild(diff);
+  }
+}
+async function fixAndVerify(tab, issues) {
+  const d = tab.review;
+  let code = CodeReview.cleanCode(d.langId, d.block.code);
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    let result = await executeCodeBlock({ lang: d.langId, code },
+      { noReview: true, reuseTab: attempt > 1 });
+    if (result.ok) {
+      d.proposed = code === d.block.code ? null : code;
+      d.result = result;
+      d.status = '✅ ' + rt('verifiedOk') + ' (' + attempt + ')';
+      activateWorkTab(tab.id); renderCodeReview(tab);
+      return result;
+    }
+    /* Ask the brain for a corrected version, then loop. */
+    try {
+      const agent = routeAgent(code);
+      const diag = (issues || []).map((i) => 'line ' + i.line + ': ' + i.message).join('\n');
+      const fix = await askBrain(agent,
+        'Fix this ' + d.name + ' code. Problems:\n' + diag
+        + '\nRun error: ' + String(result.error || '').slice(0, 1500)
+        + '\nReply with ONLY the corrected complete code in one fenced block, clean code style.\n```'
+        + d.langId + '\n' + code + '\n```',
+        null, [], null, '', false, null, currentReplyLang);
+      const fixed = Experts.extractCodeBlocks(fix.text)[0];
+      if (!fixed || fixed.code === code) break;
+      code = fixed.code;
+    } catch (_) { break; }
+  }
+  d.proposed = code === d.block.code ? null : code;
+  d.status = '⚠️ ' + rt('proposedReady');
+  activateWorkTab(tab.id); renderCodeReview(tab);
+  return d.result;
+}
+async function handleRunCodeIntent(text, bubble) {
+  setWorkingStatus(bubble, rt('workingRunning'));
+  const blocks = lastCodeBlocks(text);
   bubble.remove();
   if (!blocks.length) {
     const div = addMessage(rt('runCodeNone'), 'assistant');
@@ -3217,9 +3375,22 @@ async function handleRunCodeIntent(text, bubble) {
     return;
   }
   const result = await executeCodeBlock(blocks[0]);
-  const output = (result.output || '') + (result.error ? '\n' + result.error : '');
+  const output = (result.output || '') + (result.error ? '\n' + result.error : '')
+    + (result.guidance ? '\n' + result.guidance : '');
   const reply = rt('runCodeDone') + '\n```\n' + (output.trim() || '✅') + '\n```';
   const div = addMessage(reply, 'assistant');
+  attachRegenerate(div);
+}
+async function handleCodeReviewIntent(text, bubble, clean) {
+  const blocks = lastCodeBlocks(text);
+  bubble.remove();
+  if (!blocks.length) {
+    const div = addMessage(rt('runCodeNone'), 'assistant');
+    attachRegenerate(div);
+    return;
+  }
+  openCodeReview(blocks[0], { clean });
+  const div = addMessage(clean ? rt('cleanProposal') : rt('reviewProposal'), 'assistant');
   attachRegenerate(div);
 }
 
@@ -3358,7 +3529,10 @@ function makeWorkingBubble(lang) {
   const pill = document.createElement('span');
   pill.className = 'working-pill';
   pill.textContent = rt('workingThinking', null, lang);
-  div.append(img, pill);
+  const dots = document.createElement('span');
+  dots.className = 'working-dots'; dots.setAttribute('aria-hidden', 'true');
+  dots.innerHTML = '<i></i><i></i><i></i>';
+  div.append(img, pill, dots);
   messagesEl.appendChild(div);
   smoothScrollToBottom();
   return div;
@@ -3492,6 +3666,13 @@ async function handleSend(userText, regenCtx = null) {
   const cyberIntent = !image && !videos.length && !Intent.isHowToChat(text) ? Experts.parseCyberLabIntent(text) : null;
   if (cyberIntent && cyberIntent.target) {
     try { await handleCyberLab(cyberIntent, text, bubble); }
+    finally { sending = false; syncChatControls(); }
+    return;
+  }
+  if (!image && !videos.length && CodeReview
+      && (CodeReview.wantsClean(text) || CodeReview.wantsReview(text))
+      && lastCodeBlocks(text).length) {
+    try { await handleCodeReviewIntent(text, bubble, CodeReview.wantsClean(text)); }
     finally { sending = false; syncChatControls(); }
     return;
   }
@@ -5010,6 +5191,7 @@ function renderChatsList() {
   if (trash) trash.disabled = !saved.length || sending;
   const list = $('chatsList');
   list.innerHTML = '';
+  renderMenuChatsList(saved);
   if (!saved.length) {
     list.innerHTML = `<p class="chats-empty">${t('chatsEmpty')}</p>`;
     return;
@@ -5136,15 +5318,28 @@ function openChat(id) {
   inputEl.focus();
 }
 
+function focusComposerSoon() {
+  sending = false; syncChatControls();
+  inputEl.disabled = false;
+  setTimeout(() => { inputEl.focus(); }, 60);
+}
 function startNewChat() {
   if (sending) return;
   setChatsPanelOpen(false);
-  if (!activeChat.messages.length) { inputEl.focus(); return; } // already a fresh draft
-  activeChat = Chats.createChat();
-  chatState.activeId = activeChat.id;
+  closeHamburgerMenu();
+  /* Always a visibly fresh chat (even from an empty draft after
+     delete-all): replace the empty draft instead of accumulating. */
+  const fresh = Chats.createChat();
+  if (!activeChat.messages.length) {
+    chatState.chats = chatState.chats.filter((c) => c.id !== activeChat.id);
+  }
+  activeChat = fresh;
+  chatState.chats.push(fresh);
+  chatState.activeId = fresh.id;
+  inputEl.value = '';
   persistChats();
   renderActiveChat();
-  inputEl.focus();
+  focusComposerSoon();
 }
 
 function deleteSavedChat(id) {
@@ -5162,23 +5357,134 @@ function deleteSavedChat(id) {
 
 function deleteAllSavedChats() {
   if (sending) return;
-  const saved = chatState.chats.filter((c) => c.messages.length > 0);
-  if (!saved.length) return;
+  /* Ahmed: delete OLD chats only — the current chat stays until he
+     finishes, deletes it himself, or leaves it. */
+  const saved = chatState.chats.filter(
+    (c) => c.messages.length > 0 && c.id !== activeChat.id);
+  if (!saved.length) { focusComposerSoon(); return; }
   const pinned = saved.filter((c) => c.pinned).length;
   if (!window.confirm(t('deleteAllConfirm', { count: saved.length, pinned }))) return;
-  const result = Chats.deleteAllChats(chatState);
-  activeChat = result.fresh;
+  chatState.chats = chatState.chats.filter((c) => c.id === activeChat.id);
+  chatState.activeId = activeChat.id;
   persistChats();
   renderActiveChat();
   setChatsPanelOpen(false);
-  inputEl.focus();
+  closeHamburgerMenu();
+  focusComposerSoon();
   if (typeof showToast === 'function') showToast(t('deletedAllChats'));
 }
+function renderMenuChatsList(saved) {
+  const menu = $('menuChatsList'); if (!menu) return;
+  menu.innerHTML = '';
+  const items = saved || chatState.chats.filter((c) => c.messages.length > 0);
+  if (!items.length) {
+    const empty = document.createElement('span');
+    empty.className = 'menu-chat-item'; empty.textContent = t('chatsEmpty');
+    menu.appendChild(empty); return;
+  }
+  for (const chat of Chats.sortChats(items)) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'menu-chat-item' + (chat.id === activeChat.id ? ' active' : '');
+    b.textContent = (chat.pinned ? '📌 ' : '') + displayChatTitle(chat);
+    b.title = displayChatTitle(chat);
+    b.addEventListener('click', () => { closeHamburgerMenu(); openChat(chat.id); });
+    menu.appendChild(b);
+  }
+}
+function closeHamburgerMenu() {
+  const menu = $('hamburgerMenu'); if (!menu) return;
+  menu.classList.add('hidden');
+  $('hamburgerBtn').setAttribute('aria-expanded', 'false');
+}
+if ($('hamburgerBtn')) {
+  $('hamburgerBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const menu = $('hamburgerMenu');
+    const open = menu.classList.toggle('hidden') === false;
+    $('hamburgerBtn').setAttribute('aria-expanded', String(open));
+    if (open) renderChatsList();
+  });
+  document.addEventListener('click', (e) => {
+    const menu = $('hamburgerMenu');
+    if (menu && !menu.classList.contains('hidden')
+        && !menu.contains(e.target) && e.target !== $('hamburgerBtn')) {
+      closeHamburgerMenu();
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeHamburgerMenu();
+  });
+  $('menuDeleteAllChats').addEventListener('click', () => {
+    closeHamburgerMenu(); deleteAllSavedChats();
+  });
+}
+/* Draggable split divider (v0.7.5): chat vs side panel proportions,
+   equal by default, small-screen aware, persisted. */
+let splitRatio = 0.5;
+try {
+  const savedRatio = parseFloat(localStorage.getItem('nemo_split_ratio'));
+  if (savedRatio >= 0.25 && savedRatio <= 0.75) splitRatio = savedRatio;
+} catch (_) {}
+function applySplitRatio() {
+  const body = document.querySelector('.panel-body');
+  const panel = $('workPanel'); const divider = $('splitDivider');
+  if (!body || !panel) return;
+  if (divider) divider.classList.toggle('hidden', !workPanelOpen);
+  if (!workPanelOpen) { panel.style.removeProperty('--work-width'); return; }
+  const total = body.clientWidth || window.innerWidth;
+  const minChat = total < 640 ? 240 : 300;
+  const width = Math.max(260, Math.min(total - minChat,
+    Math.round(total * splitRatio)));
+  panel.style.setProperty('--work-width', width + 'px');
+  document.body.style.setProperty('--work-width', width + 'px');
+}
+if ($('splitDivider')) {
+  const divider = $('splitDivider');
+  divider.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    divider.setPointerCapture(e.pointerId);
+    document.body.classList.add('split-dragging');
+    const body = document.querySelector('.panel-body');
+    const rect = body.getBoundingClientRect();
+    const rtl = document.documentElement.dir === 'rtl';
+    const move = (ev) => {
+      const x = ev.clientX - rect.left;
+      const panelWidth = rtl ? x : rect.width - x;
+      splitRatio = Math.max(0.25, Math.min(0.75, panelWidth / rect.width));
+      applySplitRatio();
+    };
+    const up = () => {
+      document.body.classList.remove('split-dragging');
+      divider.removeEventListener('pointermove', move);
+      divider.removeEventListener('pointerup', up);
+      divider.removeEventListener('pointercancel', up);
+      try { localStorage.setItem('nemo_split_ratio', String(splitRatio)); } catch (_) {}
+    };
+    divider.addEventListener('pointermove', move);
+    divider.addEventListener('pointerup', up);
+      divider.addEventListener('pointercancel', up);
+  });
+  divider.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const rtl = document.documentElement.dir === 'rtl';
+    const delta = (e.key === 'ArrowRight' ? 0.03 : -0.03) * (rtl ? -1 : 1);
+    splitRatio = Math.max(0.25, Math.min(0.75, splitRatio + delta));
+    applySplitRatio();
+    try { localStorage.setItem('nemo_split_ratio', String(splitRatio)); } catch (_) {}
+  });
+  window.addEventListener('resize', applySplitRatio);
+}
 $('deleteAllChatsBtn').addEventListener('click', deleteAllSavedChats);
-$('newChatBtn').addEventListener('click', startNewChat);
-$('chatsToggle').addEventListener('click', () => {
+$('newChatBtn').addEventListener('click', () => { closeHamburgerMenu(); startNewChat(); });
+$('chatsToggle').addEventListener('click', (e) => {
+  e.stopPropagation();
   if (sending) return;
-  setChatsPanelOpen(!isChatsPanelOpen());
+  const list = $('menuChatsList');
+  const open = list.classList.toggle('hidden') === false;
+  $('chatsToggle').setAttribute('aria-expanded', String(open));
+  if (open) renderChatsList();
 });
 
 /* Library UI: add prompt, clear memories, export/import */

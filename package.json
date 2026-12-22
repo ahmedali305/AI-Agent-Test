@@ -9,9 +9,9 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder",
-    "test": "node tests/brains.test.js && node tests/chats.test.js && node tests/search.test.js && node tests/library.test.js && node tests/code-agent.test.js && node tests/voice.test.js && node tests/local-whisper.test.js && node tests/identity.test.js && node tests/images.test.js && node tests/i18n.test.js && node tests/imagegen.test.js && node tests/langdetect.test.js && node tests/video.test.js && node tests/clipboard.test.js && node tests/regen.test.js && node tests/intent.test.js && node tests/veo.test.js && node tests/tts.test.js && node tests/documents.test.js && node tests/reminders.test.js && node tests/local-vision.test.js && node tests/attachments.test.js && node tests/experts.test.js && node tests/filemaker.test.js && node tests/encyclopedia.test.js && node tests/simulations.test.js && node tests/retest072.test.js && node tests/work-panel.test.js && node tests/browser-terminal.test.js"
+    "test": "node tests/brains.test.js && node tests/chats.test.js && node tests/search.test.js && node tests/library.test.js && node tests/code-agent.test.js && node tests/voice.test.js && node tests/local-whisper.test.js && node tests/identity.test.js && node tests/images.test.js && node tests/i18n.test.js && node tests/imagegen.test.js && node tests/langdetect.test.js && node tests/video.test.js && node tests/clipboard.test.js && node tests/regen.test.js && node tests/intent.test.js && node tests/veo.test.js && node tests/tts.test.js && node tests/documents.test.js && node tests/reminders.test.js && node tests/local-vision.test.js && node tests/attachments.test.js && node tests/experts.test.js && node tests/filemaker.test.js && node tests/encyclopedia.test.js && node tests/simulations.test.js && node tests/retest072.test.js && node tests/work-panel.test.js && node tests/browser-terminal.test.js && node tests/universal-code.test.js"
   },
-  "version": "0.7.4",
+  "version": "0.7.5",
   "author": "Ahmed Ali",
   "license": "MIT",
   "build": {

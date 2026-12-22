@@ -78,7 +78,7 @@ assert.strictEqual(state.chats[0].messages.length, 0);
 assert.strictEqual(state.activeId, state.chats[0].id);
 assert.ok(html.includes('id="deleteAllChatsBtn"') && html.includes('🗑'), 'trash button');
 assert.ok(app.includes("t('deleteAllConfirm'"), 'confirm dialog i18n');
-assert.ok(app.includes('Chats.deleteAllChats(chatState)'), 'delete all wired');
+assert.ok(app.includes('c.id !== activeChat.id'), 'delete old chats only, current kept');
 pass('delete-all incl pinned, fresh chat after');
 
 // Run-code intent regression: «رن انت الكود» executes, never refuses

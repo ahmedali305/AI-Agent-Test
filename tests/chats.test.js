@@ -252,3 +252,18 @@ check('pin button wiring: no open/switch/close on toggle (v0.4.8)', () => {
 });
 
 console.log(`\n${passed}/${passed} chats tests passed`);
+
+// v0.7.5 delete-all regression: composer/new-chat always usable
+{
+  const fs = require('fs'); const path = require('path');
+  const app = fs.readFileSync(path.join(__dirname, '..', 'src', 'app.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'styles.css'), 'utf8');
+  assert.ok(css.includes('.hamburger-menu.hidden{visibility:hidden;pointer-events:none}'),
+    'hidden sidebar never intercepts');
+  assert.ok(app.includes('function focusComposerSoon()'), 'focus helper');
+  assert.ok(app.includes('closeHamburgerMenu();\n  focusComposerSoon();'),
+    'delete-all closes sidebar and refocuses composer');
+  assert.ok(!app.includes('already a fresh draft'), 'new chat never no-ops');
+  assert.ok(app.includes('c.id !== activeChat.id'), 'delete-all keeps current chat');
+  console.log('ok - delete-all composer/new-chat regression');
+}
