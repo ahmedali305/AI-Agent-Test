@@ -54,3 +54,40 @@ assert.ok(html.includes('id="deviceHealthToggle"'), 'settings toggle');
 assert.ok(!html.includes('healthDashboard'), 'no permanent dashboard');
 pass('wiring: permission in main, on-demand only, no dashboard');
 console.log(`device-health: ${n} checks passed`);
+
+/* v0.9.2 deeper mock (Ahmed's Windows shape) */
+const deep = { platform: 'Windows 11', deviceModel: 'Lenovo Legion',
+  cpu: { model: '12th Gen Intel Core i7-12700H', cores: 20, usagePct: 16, speedMHz: 2700 },
+  ram: { totalGB: 16.8, freeGB: 2.9, usedPct: 83 },
+  gpu: { name: 'NVIDIA RTX 3060', vramGB: 6, temperatureC: 61, utilizationPct: 12, driverVersion: '551.1' },
+  disk: { totalGB: 227.8, freeGB: 15.1 },
+  drives: [{ name: 'C:', totalGB: 227.8, freeGB: 15.1 }, { name: 'D:', totalGB: 500, freeGB: 200 }],
+  physicalDisks: [{ model: 'Samsung SSD', mediaType: 'SSD', sizeGB: 250, healthStatus: 'Healthy' },
+                  { model: 'WD HDD', mediaType: 'HDD', sizeGB: 500, healthStatus: 'Unhealthy' },
+                  { model: 'Mystery', healthStatus: 'Unknown' }],
+  battery: { present: true, percent: 72, charging: true, healthPct: 88, designCapacityMWh: 80000, fullCapacityMWh: 70400, cycleCount: 1200, estimatedRuntimeMin: 180 },
+  temperatureC: null, temperatureZonesC: [],
+  topProcesses: [{ name: 'chrome', pid: 42, cpuPct: 22, ramMB: 2400 }],
+  network: { online: true, wifiSignalPct: 84, interfaces: [{ name: 'Wi-Fi', ipv4: '192.168.1.5', speedMbps: 866 }] },
+  uptimeHours: 11 };
+const deepAr = H.formatReport(deep, 'ar');
+for (const needle of ['كارت الشاشة', 'RTX 3060', 'الأقراص', 'C:', 'SMART', 'دورات الشحن 1200', 'السعة الأصلية 80000', 'أعلى البرامج', 'chrome', 'Wi-Fi 84%', 'توصيات', 'مش متاحة']) {
+  assert.ok(deepAr.includes(needle), 'deep ar missing: ' + needle);
+}
+const deepEv = H.evaluate(deep);
+assert.ok(deepEv.issues.some((i) => i.code === 'disk-smart'), 'SMART unhealthy flagged');
+assert.ok(deepEv.issues.some((i) => i.code === 'battery-cycles-high'), 'cycles flagged');
+assert.ok(deepEv.issues.some((i) => i.code === 'drive-low'), 'C drive low flagged');
+assert.ok(H.isHealthRequest('حالة كارت الشاشة ايه'), 'gpu intent');
+assert.ok(H.isHealthRequest('افحص الشبكة'), 'network intent');
+const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+for (const needle of ['BatteryCycleCount', 'Get-PhysicalDisk', 'Win32_VideoController', 'Win32_PerfFormattedData_PerfProc_Process', 'Get-NetAdapter', 'netsh wlan', 'nvidia-smi', 'unixTopProcesses']) {
+  assert.ok(mainSrc.includes(needle), 'main deeper missing: ' + needle);
+}
+pass('v0.9.2 deeper report + SMART/cycles/gpu/process/network');
+console.log(`device-health deeper: ok`);
+
+assert.ok(!H.isHealthRequest('what is RAM?'), 'educational what-is excluded');
+assert.strictEqual(deepEv.issues.filter((i) => i.code === 'drive-low' || i.code === 'disk-low').length, 1, 'no double disk count');
+assert.strictEqual(deepEv.issues.filter((i) => i.code === 'disk-smart').length, 1, 'Unknown SMART silent, Unhealthy flagged once');
+pass('review blockers: no index SMART, no double count, Unknown silent, what-is excluded');

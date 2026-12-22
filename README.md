@@ -1,5 +1,7 @@
 # Nemo AI — مساعدك الشخصي العائم
 
+## v0.9.2 — Deeper device health (battery cycles/capacities, GPU, drives SMART, top processes, network; on demand + permission only)
+
 ## v0.9.1 — Device health on demand + Egyptian curricula
 
 Device health ONLY when Ahmed asks («عرفني حالة الجهاز / الرامات /

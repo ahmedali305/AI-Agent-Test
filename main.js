@@ -210,7 +210,7 @@ ipcMain.handle('device-status', async () => {
 });
 
 
-/* v0.9.1 device health — ON DEMAND ONLY (Ahmed): no permanent
+/* v0.9.2 deeper device health — ON DEMAND ONLY (Ahmed): no permanent
    dashboard, no background polling. Metrics are collected only
    when he asks and only after he grants access; the grant is
    stored by main (guests cannot reach it) and revocable in
@@ -251,37 +251,124 @@ function runJson(cmd, args, timeoutMs) {
   });
 }
 async function windowsHealth() {
-  /* One PowerShell round-trip: battery (charge, status, design vs
-     full capacity = health) + thermal zones (tenths of Kelvin). */
+  /* v0.9.2 deeper, one PowerShell round-trip (on demand only):
+     battery charge/health/cycles/capacities/runtime (WMI root\wmi),
+     thermal zones, GPU, logical drives + physical-disk SMART health,
+     top processes, network adapters + Wi-Fi signal, device model. */
   const script = [
     "$ErrorActionPreference='SilentlyContinue'",
     "$b=Get-CimInstance Win32_Battery | Select-Object -First 1",
     "$bd=Get-CimInstance -Namespace root\\wmi -ClassName BatteryStaticData | Select-Object -First 1",
     "$bf=Get-CimInstance -Namespace root\\wmi -ClassName BatteryFullChargedCapacity | Select-Object -First 1",
+    "$bc=Get-CimInstance -Namespace root\\wmi -ClassName BatteryCycleCount | Select-Object -First 1",
     "$t=Get-CimInstance -Namespace root\\wmi -ClassName MSAcpi_ThermalZoneTemperature",
     "$temps=@($t | ForEach-Object { [math]::Round($_.CurrentTemperature/10 - 273.15,1) } | Where-Object { $_ -gt 0 -and $_ -lt 130 })",
+    "$gpu=Get-CimInstance Win32_VideoController | Sort-Object AdapterRAM -Descending | Select-Object -First 1",
+    "$logical=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { [pscustomobject]@{ name=$_.DeviceID; totalGB=[math]::Round($_.Size/1e9,1); freeGB=[math]::Round($_.FreeSpace/1e9,1) } })",
+    "$physical=@(Get-PhysicalDisk | ForEach-Object { [pscustomobject]@{ model=$_.FriendlyName; mediaType=[string]$_.MediaType; healthStatus=[string]$_.HealthStatus; sizeGB=[math]::Round($_.Size/1e9,1) } })",
+    "$procs=@(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object { $_.IDProcess -gt 0 -and $_.Name -notmatch '^(Idle|_Total)$' } | Sort-Object WorkingSetPrivate -Descending | Select-Object -First 5 | ForEach-Object { [pscustomobject]@{ name=$_.Name; pid=[int]$_.IDProcess; cpuPct=[math]::Min(100,[math]::Round($_.PercentProcessorTime/[Environment]::ProcessorCount)); ramMB=[math]::Round($_.WorkingSetPrivate/1MB) } })",
+    "$adapters=@(Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { $a=$_; $ip=(Get-NetIPAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 | Select-Object -First 1).IPAddress; [pscustomobject]@{ name=$a.Name; ipv4=$ip; speedMbps=[math]::Round($a.LinkSpeed/1e6) } })",
+    "$wifi=$null; $wlan=netsh wlan show interfaces 2>$null | Select-String 'Signal'; if($wlan -match '(\\d+)%'){ $wifi=[int]$Matches[1] }",
+    "$cs=Get-CimInstance Win32_ComputerSystem",
+    "$cpuInfo=Get-CimInstance Win32_Processor | Select-Object -First 1",
     "[pscustomobject]@{",
     " batteryPresent=[bool]$b;",
     " percent=if($b){[int]$b.EstimatedChargeRemaining}else{$null};",
     " status=if($b){[int]$b.BatteryStatus}else{$null};",
+    " batteryName=if($b){$b.Name}else{$null};",
     " design=if($bd){[double]$bd.DesignedCapacity}else{$null};",
     " full=if($bf){[double]$bf.FullChargedCapacity}else{$null};",
-    " temps=$temps",
-    "} | ConvertTo-Json -Compress",
+    " cycles=if($bc){[int]$bc.CycleCount}else{$null};",
+    " runtimeMin=if($b -and $b.EstimatedRunTime -and $b.EstimatedRunTime -lt 100000){[int]$b.EstimatedRunTime}else{$null};",
+    " voltageV=if($b -and $b.DesignVoltage){[math]::Round($b.DesignVoltage/1000,2)}else{$null};",
+    " temps=$temps;",
+    " gpuName=if($gpu){$gpu.Name}else{$null};",
+    " gpuVramGB=if($gpu -and $gpu.AdapterRAM -and $gpu.AdapterRAM -lt 4000000000){[math]::Round($gpu.AdapterRAM/1e9,1)}else{$null};",
+    " gpuDriver=if($gpu){$gpu.DriverVersion}else{$null};",
+    " drives=$logical; physicalDisks=$physical; topProcesses=$procs;",
+    " adapters=$adapters; wifiSignalPct=$wifi;",
+    " deviceModel=if($cs){($cs.Manufacturer + ' ' + $cs.Model).Trim()}else{$null};",
+    " cpuSpeedMHz=if($cpuInfo){[int]$cpuInfo.MaxClockSpeed}else{$null}",
+    "} | ConvertTo-Json -Compress -Depth 4",
   ].join(';');
-  const d = await runJson('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], 9000);
-  if (!d) return { battery: null, temperatureC: null };
+  const d = await runJson('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], 15000);
+  const gpuExtra = await nvidiaSmi();
+  if (!d) return { battery: null, temperatureC: null, gpu: gpuExtra };
   const temps = Array.isArray(d.temps) ? d.temps : (d.temps == null ? [] : [d.temps]);
+  const arr = (v) => (Array.isArray(v) ? v : (v == null ? [] : [v]));
+  const physicalDisks = arr(d.physicalDisks);
+  const drives = arr(d.drives); /* logical only — never index-map to physical */
   return {
     battery: {
       present: !!d.batteryPresent,
       percent: d.percent == null ? null : Math.min(100, Math.max(0, d.percent)),
-      /* Win32 BatteryStatus: 2=AC/charging-ish, 6-9 charging states. */
       charging: [6, 7, 8, 9].includes(d.status), onAc: d.status === 2,
       healthPct: d.design > 0 && d.full > 0 ? Math.min(100, Math.round((d.full / d.design) * 100)) : null,
+      designCapacityMWh: d.design > 0 ? Math.round(d.design) : null,
+      fullCapacityMWh: d.full > 0 ? Math.round(d.full) : null,
+      cycleCount: d.cycles == null ? null : d.cycles,
+      estimatedRuntimeMin: d.runtimeMin || null,
+      voltageV: d.voltageV || null,
+      name: d.batteryName || null,
     },
     temperatureC: temps.length ? Math.max(...temps.map(Number)) : null,
+    temperatureZonesC: temps.map(Number),
+    gpu: gpuExtra || (d.gpuName ? { name: d.gpuName, vramGB: d.gpuVramGB || null, driverVersion: d.gpuDriver || null, temperatureC: null, utilizationPct: null } : null),
+    drives,
+    physicalDisks,
+    topProcesses: arr(d.topProcesses),
+    network: { online: arr(d.adapters).length > 0, wifiSignalPct: d.wifiSignalPct == null ? null : d.wifiSignalPct, interfaces: arr(d.adapters) },
+    deviceModel: d.deviceModel || null,
+    cpuSpeedMHz: d.cpuSpeedMHz || null,
   };
+}
+function nvidiaSmi() {
+  return new Promise((resolve) => {
+    execFile('nvidia-smi', ['--query-gpu=name,memory.total,temperature.gpu,utilization.gpu,driver_version', '--format=csv,noheader,nounits'],
+      { timeout: 5000, windowsHide: true }, (err, stdout) => {
+        if (err || !stdout) return resolve(null);
+        const parts = String(stdout).trim().split(',').map((x) => x.trim());
+        if (parts.length < 5) return resolve(null);
+        resolve({ name: parts[0], vramGB: +(Number(parts[1]) / 1024).toFixed(1), temperatureC: Number(parts[2]), utilizationPct: Number(parts[3]), driverVersion: parts[4] });
+      });
+  });
+}
+function unixTopProcesses() {
+  return new Promise((resolve) => {
+    execFile('ps', ['-eo', 'pid,pcpu,rss,comm', '--sort=-rss'], { timeout: 5000 }, (err, stdout) => {
+      if (err || !stdout) return resolve([]);
+      const rows = String(stdout).trim().split('\n').slice(1, 6).map((line) => {
+        const m = line.trim().match(/^(\d+)\s+([\d.]+)\s+(\d+)\s+(.+)$/);
+        return m ? { pid: Number(m[1]), cpuPct: Math.round(Number(m[2])), ramMB: Math.round(Number(m[3]) / 1024), name: m[4].split('/').pop() } : null;
+      }).filter(Boolean);
+      resolve(rows);
+    });
+  });
+}
+function unixDrives() {
+  return new Promise((resolve) => {
+    execFile('df', ['-kP'], { timeout: 5000 }, (err, stdout) => {
+      if (err || !stdout) return resolve([]);
+      const seen = new Set(); const out = [];
+      for (const line of String(stdout).trim().split('\n').slice(1)) {
+        const parts = line.trim().split(/\s+/);
+        if (parts.length < 6 || !parts[0].startsWith('/dev/')) continue;
+        const mount = parts.slice(5).join(' ');
+        if (seen.has(parts[0])) continue; seen.add(parts[0]);
+        out.push({ name: mount, model: parts[0], totalGB: +(Number(parts[1]) * 1024 / 1e9).toFixed(1), freeGB: +(Number(parts[3]) * 1024 / 1e9).toFixed(1), healthStatus: null });
+      }
+      resolve(out.slice(0, 8));
+    });
+  });
+}
+function nodeNetwork() {
+  const interfaces = [];
+  for (const [name, list] of Object.entries(os.networkInterfaces())) {
+    for (const item of list || []) {
+      if (item.family === 'IPv4' && !item.internal) interfaces.push({ name, ipv4: item.address, speedMbps: null });
+    }
+  }
+  return { online: interfaces.length > 0, wifiSignalPct: null, interfaces };
 }
 function linuxHealth() {
   let battery = null; let temperatureC = null;
@@ -300,6 +387,10 @@ function linuxHealth() {
         onAc: (() => { try { return fs.readdirSync(base).some((n) => /^AC/i.test(n)
           && fs.readFileSync(path.join(base, n, 'online'), 'utf8').trim() === '1'); } catch (_) { return false; } })(),
         healthPct: design > 0 && full > 0 ? Math.min(100, Math.round((full / design) * 100)) : null,
+        cycleCount: read('cycle_count') === null ? null : Number(read('cycle_count')),
+        designCapacityMWh: design > 0 ? Math.round(design / 1000) : null,
+        fullCapacityMWh: full > 0 ? Math.round(full / 1000) : null,
+        name: read('model_name'),
       };
       break;
     }
@@ -317,7 +408,7 @@ function linuxHealth() {
     }
     if (temps.length) temperatureC = Math.max(...temps);
   } catch (_) {}
-  return { battery, temperatureC };
+  return { battery, temperatureC, temperatureZonesC: temperatureC === null ? [] : [temperatureC] };
 }
 async function macHealth() {
   const out = await new Promise((resolve) => {
@@ -346,20 +437,30 @@ ipcMain.handle('device-health', async () => {
     const stats = await fs.promises.statfs(os.homedir());
     disk = { totalGB: +(stats.blocks * stats.bsize / 1e9).toFixed(1), freeGB: +(stats.bavail * stats.bsize / 1e9).toFixed(1) };
   } catch (_) {}
-  const [usagePct, extra] = await Promise.all([
+  const [usagePct, extra, unixProcs, unixDriveList, gpuInfo] = await Promise.all([
     cpuUsagePct(),
     process.platform === 'win32' ? windowsHealth()
       : process.platform === 'darwin' ? macHealth()
         : Promise.resolve(linuxHealth()),
+    process.platform === 'win32' ? Promise.resolve([]) : unixTopProcesses(),
+    process.platform === 'win32' ? Promise.resolve([]) : unixDrives(),
+    process.platform === 'win32' ? Promise.resolve(null) : nvidiaSmi(),
   ]);
   const metrics = {
     platform: `${os.type()} ${os.release()} (${os.arch()})`,
     hostname: os.hostname(),
-    cpu: { model: cpus[0] ? cpus[0].model.trim() : 'unknown', cores: cpus.length, usagePct },
+    deviceModel: extra.deviceModel || null,
+    cpu: { model: cpus[0] ? cpus[0].model.trim() : 'unknown', cores: cpus.length, usagePct, speedMHz: extra.cpuSpeedMHz || (cpus[0] ? cpus[0].speed : null) },
     ram: { totalGB, freeGB, usedPct: totalGB ? Math.round((1 - freeGB / totalGB) * 100) : null },
     disk,
     battery: extra.battery,
     temperatureC: extra.temperatureC,
+    temperatureZonesC: extra.temperatureZonesC || [],
+    gpu: extra.gpu || gpuInfo,
+    drives: extra.drives && extra.drives.length ? extra.drives : unixDriveList,
+    physicalDisks: extra.physicalDisks || [],
+    topProcesses: extra.topProcesses && extra.topProcesses.length ? extra.topProcesses : unixProcs,
+    network: extra.network || nodeNetwork(),
     uptimeHours: +(os.uptime() / 3600).toFixed(1),
     at: new Date().toISOString(),
   };
