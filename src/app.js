@@ -21,6 +21,10 @@ const I18n = window.NemoI18n;
 const Lang = window.NemoLang;
 const Regen = window.NemoRegen;
 const Intent = window.NemoIntent;
+const Veo = window.NemoVeo;
+const Tts = window.NemoTts;
+const Docs = window.NemoDocuments;
+const Reminders = window.NemoReminders;
 /* Reply language (v0.5.1, Ahmed): every RESULT follows the language
    he typed/spoke in, independent of app UI language. rt() = result
    strings in the reply language; t() = UI chrome in app language.
@@ -224,6 +228,9 @@ function loadSettings() {
   s.openBehavior = Chats.normalizeOpenBehavior(s.openBehavior);
   s.appLanguage = I18n.normalizeAppLanguage(s.appLanguage);
   s.videoDuration = Video.clampDuration(s.videoDuration || 10, 10);
+  s.voiceReply = s.voiceReply === 'on' ? 'on' : 'off';
+  s.voiceSpeed = Math.min(1.4, Math.max(0.7, Number(s.voiceSpeed) || 1));
+  s.voiceChoice = s.voiceChoice || '';
   return s;
 }
 function saveSettings(s) { localStorage.setItem('paa_settings', JSON.stringify(s)); }
@@ -407,6 +414,26 @@ function attachRegenerate(div) {
     if (await copyPlainText(text)) showToast(rt('copiedToast'));
   });
   row.appendChild(copyBtn);
+  const speakBtn = document.createElement('button');
+  speakBtn.type = 'button'; speakBtn.className = 'regen-btn speak-btn'; speakBtn.textContent = '🔊';
+  speakBtn.title = rt('speakReply'); speakBtn.setAttribute('aria-label', rt('speakReply'));
+  speakBtn.addEventListener('click', () => {
+    if (Tts.isSpeaking()) { Tts.stop(); speakBtn.textContent = '🔊'; return; }
+    const st = loadSettings();
+    speakBtn.textContent = '⏹';
+    Tts.speak((div.innerText || div.textContent || '').trim(),
+      { lang: div.lang || currentReplyLang, rate: st.voiceSpeed, voiceURI: st.voiceChoice || undefined,
+        onEnd: () => { speakBtn.textContent = '🔊'; },
+        onError: () => { speakBtn.textContent = '🔊'; } })
+      .catch(() => { speakBtn.textContent = '🔊'; });
+  });
+  row.appendChild(speakBtn);
+  if (loadSettings().voiceReply === 'on' && !div.dataset.autoSpoken) {
+    div.dataset.autoSpoken = '1';
+    const st = loadSettings();
+    Tts.speak((div.innerText || div.textContent || '').trim(),
+      { lang: div.lang || currentReplyLang, rate: st.voiceSpeed, voiceURI: st.voiceChoice || undefined }).catch(() => {});
+  }
   if (!ctx) { div.after(row); return; }
   const btn = document.createElement('button');
   btn.type = 'button'; btn.className = 'regen-btn'; btn.textContent = '↻';
@@ -1174,6 +1201,70 @@ async function handleImageTool(intent, text, image, bubble, agent, images = [], 
 let attachedVideo = null;   // {blob, url, name}
 let attachedVideos = [];    // all attached (merge)
 let attachedAudio = null;   // {blob, url, name} for replace-audio
+let attachedDoc = null;     // parsed document {name,kind,text,chars}
+/* Reminders (v0.7.0): persisted locally, checked every 20s,
+   OS notification + in-app message when due. */
+function loadReminders() {
+  try { return JSON.parse(localStorage.getItem('nemo_reminders_v1')) || []; } catch (_) { return []; }
+}
+function saveReminders(list) { localStorage.setItem('nemo_reminders_v1', JSON.stringify(list)); }
+function renderReminders() {
+  const box = $('remindersList'); if (!box) return;
+  const list = loadReminders().sort((a, b) => a.dueAt - b.dueAt);
+  box.innerHTML = list.length ? '' : `<p class="library-empty">${t('reminderListEmpty')}</p>`;
+  for (const r of list) {
+    const item = document.createElement('div'); item.className = 'library-item';
+    const span = document.createElement('span'); span.className = 'library-item-text'; span.dir = 'auto';
+    span.textContent = `${r.done ? '✅ ' : '⏰ '}${r.title} — ${Reminders.formatDue(r.dueAt, Date.now(), appLang)}`;
+    const doneBtn = document.createElement('button'); doneBtn.type = 'button';
+    doneBtn.className = 'chat-item-del'; doneBtn.textContent = '✓'; doneBtn.title = t('reminderDone');
+    doneBtn.addEventListener('click', () => {
+      const all = loadReminders(); const x = all.find((y) => y.id === r.id);
+      if (x) x.done = !x.done; saveReminders(all); renderReminders();
+    });
+    const delBtn = document.createElement('button'); delBtn.type = 'button';
+    delBtn.className = 'chat-item-del'; delBtn.textContent = '×'; delBtn.title = t('reminderDelete');
+    delBtn.addEventListener('click', () => {
+      saveReminders(loadReminders().filter((y) => y.id !== r.id)); renderReminders();
+    });
+    item.append(span, doneBtn, delBtn); box.appendChild(item);
+  }
+}
+function checkReminders() {
+  const now = Date.now(); const list = loadReminders(); let changed = false;
+  for (const r of list) {
+    if (!r.done && !r.notified && r.dueAt <= now) {
+      r.notified = true; changed = true;
+      renderMessage(rt('reminderDue', { title: r.title }), 'system');
+      try {
+        if (window.Notification && Notification.permission === 'granted') {
+          new Notification('Nemo AI', { body: r.title });
+        }
+      } catch (_) {}
+    }
+  }
+  if (changed) { saveReminders(list); renderReminders(); }
+}
+setInterval(checkReminders, 20000);
+async function handleDocument(doc, text, bubble, agent) {
+  const question = text || 'Summarize this document: key points, structure, and anything important.';
+  const prompt = Docs.buildQAPrompt({ question, document: doc });
+  try {
+    const result = await askBrain(agent, prompt, null, [], () => {}, '', false, null, currentReplyLang);
+    bubble.remove();
+    const div = addMessage(result.text, 'assistant');
+    attachRegenerate(div);
+    const row = document.createElement('div'); row.className = 'sources';
+    const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'source-chip';
+    btn.textContent = '⬇ ' + rt('docSummaryExport');
+    btn.addEventListener('click', () => downloadBlob(
+      new Blob([result.text], { type: 'text/markdown' }), 'text/markdown', 'nemo-summary'));
+    row.appendChild(btn); div.after(row);
+  } catch (err) {
+    bubble.remove();
+    addMessage(rt('docFailed', { reason: String((err && err.message) || err).slice(0, 140) }), 'assistant');
+  }
+}
 function downloadBlob(blob, mime, prefix) {
   const filename = Video.downloadFilename(mime || blob.type, new Date(), prefix);
   const a = document.createElement('a');
@@ -1504,40 +1595,6 @@ async function extractMp3(blob) {
   if (end.length) parts.push(new Uint8Array(end));
   return new Blob(parts, { type: 'audio/mpeg' });
 }
-/* Gemini Veo when a Gemini key is saved (untested without a key —
-   labeled as such; failure falls back to the animated video). */
-async function generateVeo(prompt, durationSec, s) {
-  const brain = (s.brains || []).find((b) => b.apiKey
-    && /(generativelanguage\.googleapis\.com|gemini)/i.test(`${b.baseUrl} ${b.name}`));
-  if (!brain) return null;
-  const key = brain.apiKey;
-  const veoDur = durationSec <= 4 ? 4 : durationSec <= 6 ? 6 : 8;
-  const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/'
-    + 'veo-3.1-fast-generate-preview:predictLongRunning', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-    body: JSON.stringify({ instances: [{ prompt }],
-      parameters: { durationSeconds: veoDur, aspectRatio: '16:9' } }),
-  });
-  if (!res.ok) throw new Error(`Veo HTTP ${res.status}`);
-  let op = await res.json();
-  for (let i = 0; i < 60 && !op.done; i += 1) {
-    await new Promise((r) => setTimeout(r, 5000));
-    const pr = await fetch(`https://generativelanguage.googleapis.com/v1beta/${op.name}`,
-      { headers: { 'x-goog-api-key': key } });
-    if (!pr.ok) throw new Error(`Veo poll HTTP ${pr.status}`);
-    op = await pr.json();
-  }
-  const uri = op.response && op.response.generateVideoResponse
-    && op.response.generateVideoResponse.generatedSamples
-    && op.response.generateVideoResponse.generatedSamples[0]
-    && op.response.generateVideoResponse.generatedSamples[0].video
-    && op.response.generateVideoResponse.generatedSamples[0].video.uri;
-  if (!uri) throw new Error('Veo returned no video');
-  const vr = await fetch(uri, { headers: { 'x-goog-api-key': key } });
-  if (!vr.ok) throw new Error(`Veo download HTTP ${vr.status}`);
-  return vr.blob();
-}
 async function kenBurnsVideo(imageDataUrl, durationSec, seedVariant = 0) {
   const im = new Image();
   await new Promise((resolve, reject) => {
@@ -1675,8 +1732,16 @@ async function handleVideoTool(intent, text, bubble, agent, ctx) {
         intent.duration || s.videoDuration || 10, 10);
       bubble.textContent = rt('makingVideo');
       const prompt = await enhanceImagePrompt(text, agent);
-      let blob = null, animated = false;
-      try { blob = await generateVeo(prompt, durationSec, s); } catch (_) { blob = null; }
+      let blob = null, animated = false, veoNote = '';
+      const veoRes = await Veo.generate({ prompt, durationSec, brains: s.brains,
+        onStatus: (st, info) => {
+          bubble.textContent = st === 'starting' ? rt('veoStarting')
+            : st === 'generating' ? rt('veoGenerating', { poll: (info && info.poll) || '' })
+            : st === 'downloading' ? rt('veoDownloading') : rt('makingVideo');
+        } }).catch(() => ({ ok: false, reason: 'network' }));
+      if (veoRes.ok) blob = veoRes.blob;
+      else veoNote = veoRes.reason === 'no-gemini-key' ? rt('veoNoKey')
+        : rt('veoFallback', { reason: veoRes.reason });
       if (blob) {
         const probe = await probeVideo(blob).catch(() => ({ duration: 0 }));
         if (Math.abs(probe.duration - durationSec) > 0.4) {
@@ -1706,7 +1771,7 @@ async function handleVideoTool(intent, text, bubble, agent, ctx) {
             const frame2 = await extractFrame(made.blob, durationSec / 2);
             const v2 = await verifyGeneratedImage(frame2, text, agent, s).catch(() => null);
             const probe2 = await probeVideo(made.blob).catch(() => ({ duration: durationSec }));
-            finishVideo(`${rt('videoAnimatedNote')} ${v2 && v2.match
+            finishVideo(`${veoNote} ${rt('videoAnimatedNote')} ${v2 && v2.match
               ? rt('videoVerified', { duration: Math.round(probe2.duration * 10) / 10 })
               : rt('videoMismatch', { issues: (v2 && v2.issues) || verdict.issues || '—' })}`,
             made.blob, made.mime);
@@ -1715,23 +1780,23 @@ async function handleVideoTool(intent, text, bubble, agent, ctx) {
         }
         const probe = await probeVideo(made.blob).catch(() => ({ duration: durationSec }));
         const actual = Math.round((probe.duration || durationSec) * 10) / 10;
-        finishVideo(`${rt('videoAnimatedNote')} ${verdict && verdict.match
+        finishVideo(`${veoNote} ${rt('videoAnimatedNote')} ${verdict && verdict.match
           ? rt('videoVerified', { duration: actual })
           : rt('videoUnverified', { duration: actual })}`, made.blob, made.mime);
         return;
       }
       const probe = await probeVideo(blob).catch(() => ({ duration: durationSec }));
-      const actual = Math.round((probe.duration || durationSec) * 10) / 10;
+      const actual = Math.floor(probe.duration || durationSec);
       let verdict = null;
       bubble.textContent = rt('verifyingVideo');
       try {
         const frame = await extractFrame(blob, Math.min(1, actual / 2));
         verdict = await verifyGeneratedImage(frame, text, agent, s);
       } catch (_) {}
-      finishVideo(verdict && verdict.match
+      finishVideo(`${rt('veoDone')} ${verdict && verdict.match
         ? rt('videoVerified', { duration: actual })
         : verdict ? rt('videoMismatch', { issues: verdict.issues || '—' })
-          : rt('videoUnverified', { duration: actual }), blob, blob.type);
+          : rt('videoUnverified', { duration: actual })}`, blob, blob.type);
       return;
     }
     if (!video) { finishText(rt('attachVideoFirst')); return; }
@@ -1931,6 +1996,25 @@ async function handleSend(userText, regenCtx = null) {
 
   let sources = [];
   let meta = null;
+  const docForSend = attachedDoc; attachedDoc = null;
+  if (docForSend && !image && !videos.length) {
+    try { await handleDocument(docForSend, text, bubble, agent); }
+    finally { sending = false; syncChatControls(); }
+    return;
+  }
+  const reminderParsed = Reminders.parseReminder(text, new Date());
+  if (reminderParsed && !image && !videos.length) {
+    const list = loadReminders();
+    list.push({ id: Date.now().toString(36), title: reminderParsed.title,
+      dueAt: reminderParsed.dueAt, done: false, notified: false });
+    saveReminders(list); renderReminders();
+    try { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch (_) {}
+    const when = Reminders.formatDue(reminderParsed.dueAt, Date.now(), replyLang);
+    const reply = rt('reminderSaved', { title: reminderParsed.title, when });
+    await revealText(bubble, reply); finalizeAssistant(bubble, reply);
+    sending = false; syncChatControls();
+    return;
+  }
   let garbleNote = false; // v0.4.7: reply stayed garbled after retry
   let pendingProviderDetail = null;
   try {
@@ -2211,6 +2295,18 @@ function clearImage() {
 }
 function attachMediaFiles(files) {
   const list = Array.from(files || []);
+  const docFile = list.find((f) => /\.(pdf|docx|xlsx|csv|txt|md)$/i.test(f.name || ''));
+  if (docFile) {
+    renderMessage(t('docReading'), 'system');
+    docFile.arrayBuffer().then((buf) => Docs.parseFile({ name: docFile.name, arrayBuffer: buf }))
+      .then((parsed) => {
+        attachedDoc = parsed;
+        renderMessage(t('docAttached', { name: parsed.name || docFile.name, chars: parsed.chars || (parsed.text || '').length }), 'system');
+        inputEl.focus();
+      })
+      .catch((err) => renderMessage(t('docFailed', { reason: String((err && err.message) || err).slice(0, 140) }), 'system'));
+    return;
+  }
   const vids = list.filter((f) => Video.validateVideoFile(f).ok);
   const aud = list.find((f) => Video.isAudioMime(f.type));
   const imgs = list.filter((f) => Images.validateImageFile(f).ok);
@@ -3094,6 +3190,20 @@ function syncMicSettings() {
   $('openBehavior').value = s.openBehavior;
   const vd = $('videoDuration'); if (vd) vd.value = String(s.videoDuration || 10);
   $('appLanguage').value = s.appLanguage;
+  const vr = $('voiceReply'); if (vr) vr.value = s.voiceReply;
+  const vs = $('voiceSpeed'); if (vs) vs.value = String(s.voiceSpeed);
+  const vc = $('voiceChoice');
+  if (vc && window.speechSynthesis) {
+    const cur = s.voiceChoice;
+    vc.innerHTML = `<option value="">${t('voiceAuto')}</option>`;
+    for (const v of speechSynthesis.getVoices()) {
+      const o = document.createElement('option');
+      o.value = v.voiceURI; o.textContent = `${v.name} (${v.lang})`;
+      vc.appendChild(o);
+    }
+    vc.value = cur || '';
+  }
+  renderReminders();
 }
 $('micLanguage').addEventListener('change', (e) => {
   const s = loadSettings();
@@ -3129,7 +3239,7 @@ $('appLanguage').addEventListener('change', (e) => {
   applyAppLanguage(s.appLanguage);
 });
 syncMicSettings();
-
+if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => syncMicSettings();
 
 /* Settings tabs (v0.4.9): one section at a time, segmented bar. */
 function showSettingsSection(name) {
@@ -3168,6 +3278,9 @@ $('saveSettings').addEventListener('click', () => {
   const vdEl = $('videoDuration');
   if (vdEl) s.videoDuration = Video.clampDuration(Number(vdEl.value) || 10, 10);
   s.appLanguage = I18n.normalizeAppLanguage($('appLanguage').value);
+  s.voiceReply = $('voiceReply').value === 'on' ? 'on' : 'off';
+  s.voiceSpeed = Math.min(1.4, Math.max(0.7, Number($('voiceSpeed').value) || 1));
+  s.voiceChoice = $('voiceChoice').value || '';
   saveSettings(s);
   syncModeSelect();
   $('settings').classList.add('hidden');
@@ -3435,6 +3548,7 @@ $('clearMemories').addEventListener('click', () => {
   memories = [];
   persistLibrary();
 });
+$('exportIcsBtn').addEventListener('click', () => downloadBlob(new Blob([Reminders.toICS(loadReminders())], { type: 'text/calendar' }), 'text/calendar', 'nemo-reminders'));
 $('exportBtn').addEventListener('click', () => {
   const data = Library.buildExport({
     chats: chatState.chats, memories, prompts: promptLibrary, settings: loadSettings(),
