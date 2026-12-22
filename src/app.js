@@ -1,6 +1,6 @@
 'use strict';
 
-/* Personal AI Agent v0.1 — hybrid: cloud brain, local hands.
+/* Nemo AI v0.3.0 — hybrid: cloud brain, local hands.
    The cloud brain is any OpenAI-compatible chat API. Each user adds
    their own API key in Settings; no key is ever shipped in the code. */
 
@@ -9,12 +9,7 @@ const messagesEl = $('messages');
 const inputEl = $('input');
 const sendBtn = $('sendBtn');
 
-const PROVIDERS = {
-  openai: 'https://api.openai.com/v1',
-  gemini: 'https://generativelanguage.googleapis.com/v1beta/openai',
-  groq: 'https://api.groq.com/openai/v1',
-  openrouter: 'https://openrouter.ai/api/v1',
-};
+const { PRESETS, selectBrains, askWithFallback } = window.NemoBrains;
 
 const AGENTS = [
   { id: 'device', name: 'Agent الجهاز', persona: 'You are a device diagnostics specialist. Explain system status clearly and suggest fixes.',
@@ -57,9 +52,28 @@ let attachedImage = null; // data URL
 const spawnedAgents = new Set();
 const history = [];
 
+/* Settings v2: { brains: [{name,baseUrl,model,apiKey,kind}], mode: auto|cloud|local }
+   Migrates v1 single-brain {provider,baseUrl,model,apiKey} automatically. */
 function loadSettings() {
-  try { return JSON.parse(localStorage.getItem('paa_settings')) || {}; }
-  catch (_) { return {}; }
+  let s = {};
+  try { s = JSON.parse(localStorage.getItem('paa_settings')) || {}; } catch (_) { s = {}; }
+  if (!Array.isArray(s.brains)) {
+    const brains = [];
+    if (s.baseUrl || s.model || s.apiKey) {
+      const preset = PRESETS[s.provider] || {};
+      brains.push({
+        name: preset.name || 'العقل السحابي',
+        kind: 'cloud',
+        baseUrl: s.baseUrl || preset.baseUrl || '',
+        model: s.model || '',
+        apiKey: s.apiKey || '',
+      });
+    }
+    s = { brains, mode: 'auto' };
+    saveSettings(s);
+  }
+  if (!s.mode) s.mode = 'auto';
+  return s;
 }
 function saveSettings(s) { localStorage.setItem('paa_settings', JSON.stringify(s)); }
 
@@ -127,53 +141,42 @@ async function getDeviceStatus() {
   return lines.join('\n');
 }
 
-async function askCloudBrain(agent, userText, imageDataUrl) {
+async function askBrain(agent, userText, imageDataUrl) {
   const s = loadSettings();
-  const baseUrl = (s.baseUrl || PROVIDERS.openai).replace(/\/$/, '');
-  const content = imageDataUrl
-    ? [
-        { type: 'text', text: userText || 'Describe this image.' },
-        { type: 'image_url', image_url: { url: imageDataUrl } },
-      ]
-    : userText;
-
-  const res = await fetch(`${baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${s.apiKey}`,
+  const system =
+    `${agent.persona} You are Nemo AI, a personal assistant living on the user's laptop. ` +
+    'Always reply in the same language the user wrote in (Arabic, English, French, Spanish, German, or any other). ' +
+    'Answer like a scientific encyclopedia: structured, precise, with examples where useful. ' +
+    'If a fact may be outdated or uncertain, say so instead of guessing.';
+  const result = await askWithFallback({
+    brains: s.brains, mode: s.mode, online: navigator.onLine,
+    fetchFn: (url, opts) => fetch(url, opts),
+    buildBody: (brain) => {
+      // Images go only to cloud (vision) brains; local text models get text only.
+      const content = imageDataUrl && brain.kind !== 'local'
+        ? [{ type: 'text', text: userText || 'Describe this image.' },
+           { type: 'image_url', image_url: { url: imageDataUrl } }]
+        : (userText || 'Describe this image.');
+      return { model: brain.model, messages: [
+        { role: 'system', content: system }, ...history.slice(-10), { role: 'user', content }] };
     },
-    body: JSON.stringify({
-      model: s.model,
-      messages: [
-        {
-          role: 'system',
-          content:
-            `${agent.persona} You are Nemo AI, a personal assistant living on the user's laptop. ` +
-            'Always reply in the same language the user wrote in (Arabic, English, French, Spanish, German, or any other). ' +
-            'Answer like a scientific encyclopedia: structured, precise, with examples where useful. ' +
-            'If a fact may be outdated or uncertain, say so instead of guessing.',
-        },
-        ...history.slice(-10),
-        { role: 'user', content },
-      ],
-    }),
   });
-
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw new Error(`API ${res.status}: ${body.slice(0, 200)}`);
+  if (result.fallbackUsed) {
+    const kindLabel = result.brain.kind === 'local' ? 'محلي (Offline)' : 'سحابي';
+    addMessage(`رد عليك عقل ${kindLabel}: ${result.brain.name}`, 'system');
+    if (imageDataUrl && result.brain.kind === 'local') {
+      addMessage('ملحوظة: الصورة ما اتبعتتش للعقل المحلي لأنه نصي؛ فهم الصور محتاج عقل سحابي Vision.', 'system');
+    }
   }
-  const data = await res.json();
-  return data.choices?.[0]?.message?.content?.trim() || '(رد فاضي من النموذج)';
+  return result.text;
 }
 
 function demoReply(userText) {
   const isArabic = /[\u0600-\u06FF]/.test(userText);
   if (isArabic) {
-    return 'أنا شغال دلوقتي في الوضع التجريبي من غير عقل سحابي. افتح الإعدادات وحط مفتاح API من أي مزود (OpenAI أو Gemini أو Groq أو OpenRouter) واسم النموذج، وبعدها هقدر أجاوبك عن أي حاجة وبأي لغة. حالة الجهاز شغالة فعليًا من دلوقتي، جرب تسألني عنها.';
+    return 'أنا شغال دلوقتي من غير أي عقل مضبوط. افتح الإعدادات وضيف عقل: سحابي مجاني (Groq أو Gemini أو OpenRouter) بمفتاحك، أو محلي Ollama بيشتغل Offline من غير مفتاح ولا إنترنت. تقدر تضيف كذا عقل وأنا أبدّل بينهم تلقائيًا لو واحد وصل لحده. حالة الجهاز شغالة فعليًا من دلوقتي، جرب تسألني عنها.';
   }
-  return 'I am running in demo mode without a cloud brain. Open Settings and add an API key from any provider (OpenAI, Gemini, Groq, or OpenRouter) plus a model name, then I can answer anything in any language. Device status already works for real — try asking about it.';
+  return 'No brain is configured yet. Open Settings and add one: a free cloud brain (Groq, Gemini, OpenRouter) with your key, or a local Ollama brain that works offline with no key. You can add several and I will fall back between them automatically. Device status already works for real.';
 }
 
 async function handleSend(userText) {
@@ -204,7 +207,18 @@ async function handleSend(userText) {
       reply = await getDeviceStatus(); // local hands: no cloud needed
     } else {
       const s = loadSettings();
-      reply = s.apiKey && s.model ? await askCloudBrain(agent, text, image) : demoReply(text);
+      const queue = selectBrains(s.brains, s.mode, navigator.onLine);
+      if (!queue.length) {
+        reply = image && s.brains.some((b) => b.kind !== 'local')
+          ? 'الصورة محتاجة عقل سحابي Vision وانت حاليًا Offline أو في وضع محلي فقط. وصّل الإنترنت أو غيّر الوضع لتلقائي/سحابي.'
+          : (s.brains.length && !navigator.onLine
+              ? 'انت Offline ومفيش عقل محلي مضبوط. ضيف عقل Ollama محلي من الإعدادات عشان أشتغل من غير إنترنت، أو وصّل الإنترنت.'
+              : demoReply(text));
+      } else if (image && !queue.some((b) => b.kind !== 'local')) {
+        reply = 'الصورة محتاجة عقل سحابي Vision؛ العقل المحلي الحالي نصي بس. ضيف عقل سحابي من الإعدادات أو ابعت سؤال نصي.';
+      } else {
+        reply = await askBrain(agent, text, image);
+      }
     }
     typing.remove();
     addMessage(reply, 'assistant');
@@ -212,7 +226,7 @@ async function handleSend(userText) {
     history.push({ role: 'assistant', content: reply });
   } catch (err) {
     typing.remove();
-    addMessage(`حصلت مشكلة في الاتصال بالعقل السحابي:\n${err.message}\nاتأكد من المفتاح واسم النموذج ورابط الـAPI في الإعدادات.`, 'assistant');
+    addMessage(`كل العقول المضبوطة فشلت:\n${err.message}\nاتأكد من المفاتيح وأسماء النماذج في الإعدادات، ولو بتستخدم Ollama اتأكد إنه شغال.`, 'assistant');
   } finally {
     sendBtn.disabled = false;
     inputEl.focus();
@@ -287,43 +301,135 @@ if (SpeechRecognition) {
   });
 }
 
-/* Settings */
-function fillSettings() {
-  const s = loadSettings();
-  $('provider').value = s.provider || 'custom';
-  $('baseUrl').value = s.baseUrl || '';
-  $('model').value = s.model || '';
-  $('apiKey').value = s.apiKey || '';
+/* Settings: multi-brain list */
+let draftBrains = [];
+function brainCard(brain, idx) {
+  const card = document.createElement('div');
+  card.className = 'brain-card';
+  card.innerHTML = `
+    <div class="brain-head">
+      <span class="brain-kind ${brain.kind}">${brain.kind === 'local' ? 'محلي · Offline' : 'سحابي · Online'}</span>
+      <span class="brain-name" dir="auto"></span>
+      <span class="brain-order">#${idx + 1}</span>
+      <button type="button" class="mini-btn" data-act="up" title="قدّم في الأولوية">↑</button>
+      <button type="button" class="mini-btn" data-act="down" title="أخّر في الأولوية">↓</button>
+      <button type="button" class="mini-btn danger" data-act="remove" title="امسح العقل">×</button>
+    </div>
+    <label>الاسم<input data-f="name" type="text" dir="auto" /></label>
+    <label>رابط الـAPI<input data-f="baseUrl" type="url" dir="ltr" /></label>
+    <label>اسم النموذج<input data-f="model" type="text" dir="ltr" /></label>
+    <label>مفتاح الـAPI ${brain.kind === 'local' ? '(مش محتاج مفتاح)' : ''}<input data-f="apiKey" type="password" dir="ltr" autocomplete="off" placeholder="${brain.kind === 'local' ? 'بدون مفتاح' : 'API key'}" /></label>`;
+  card.querySelectorAll('input').forEach((inp) => { inp.value = brain[inp.dataset.f] || ''; });
+  const nameEl = card.querySelector('.brain-name');
+  nameEl.textContent = brain.name || '';
+  nameEl.title = brain.name || '';
+  card.addEventListener('input', (e) => {
+    draftBrains[idx][e.target.dataset.f] = e.target.value.trim();
+    if (e.target.dataset.f === 'name') { nameEl.textContent = e.target.value; nameEl.title = e.target.value; }
+  });
+  card.querySelectorAll('[data-act]').forEach((btn) => btn.addEventListener('click', () => {
+    const act = btn.dataset.act;
+    if (act === 'remove') draftBrains.splice(idx, 1);
+    if (act === 'up' && idx > 0) [draftBrains[idx - 1], draftBrains[idx]] = [draftBrains[idx], draftBrains[idx - 1]];
+    if (act === 'down' && idx < draftBrains.length - 1) [draftBrains[idx + 1], draftBrains[idx]] = [draftBrains[idx], draftBrains[idx + 1]];
+    renderBrains();
+  }));
+  return card;
 }
-$('provider').addEventListener('change', (e) => {
-  const url = PROVIDERS[e.target.value];
-  if (url) $('baseUrl').value = url;
+function renderBrains() {
+  const list = $('brainsList');
+  list.innerHTML = '';
+  if (!draftBrains.length) list.innerHTML = '<p class="hint">لسه مفيش عقول. ضيف عقل سحابي مجاني أو عقل Ollama محلي من تحت.</p>';
+  draftBrains.forEach((b, i) => list.appendChild(brainCard(b, i)));
+}
+$('addBrainBtn').addEventListener('click', () => {
+  const preset = PRESETS[$('presetSelect').value] || PRESETS.custom;
+  draftBrains.push({ name: preset.name, kind: preset.kind, baseUrl: preset.baseUrl, model: preset.model, apiKey: '' });
+  renderBrains();
 });
 $('settingsBtn').addEventListener('click', () => {
-  fillSettings();
-  $('settings').classList.toggle('hidden');
+  const s = loadSettings();
+  draftBrains = JSON.parse(JSON.stringify(s.brains));
+  renderBrains();
+  const nowHidden = $('settings').classList.toggle('hidden');
+  document.body.classList.toggle('settings-open', !nowHidden);
 });
 $('saveSettings').addEventListener('click', () => {
-  saveSettings({
-    provider: $('provider').value,
-    baseUrl: $('baseUrl').value.trim(),
-    model: $('model').value.trim(),
-    apiKey: $('apiKey').value.trim(),
-  });
+  const s = loadSettings();
+  s.brains = draftBrains.filter((b) => b.baseUrl || b.model || b.apiKey);
+  saveSettings(s);
+  syncModeSelect();
   $('settings').classList.add('hidden');
-  addMessage('اتحفظت الإعدادات على جهازك. اسألني أي حاجة دلوقتي.', 'system');
+  document.body.classList.remove('settings-open');
+  addMessage(`اتحفظت الإعدادات على جهازك: ${s.brains.length} عقل. اسألني أي حاجة دلوقتي.`, 'system');
 });
 
-/* Collapse to floating avatar orb */
+/* Mode selector (header) + online/offline indicator */
+function syncModeSelect() { $('headerMode').value = loadSettings().mode; }
+$('headerMode').addEventListener('change', (e) => {
+  const s = loadSettings(); s.mode = e.target.value; saveSettings(s);
+});
+function syncNetStatus() {
+  const on = navigator.onLine;
+  $('netDot').className = `net-dot ${on ? 'on' : 'off'}`;
+  $('netLabel').textContent = on ? 'متصل' : 'غير متصل';
+  document.querySelectorAll('.status-dot, .orb-dot').forEach((d) => { d.style.background = on ? '#2ee06f' : '#e5a13d'; });
+}
+window.addEventListener('online', () => { syncNetStatus(); addMessage('رجع الإنترنت — العقول السحابية متاحة تاني.', 'system'); });
+window.addEventListener('offline', () => { syncNetStatus(); addMessage('الإنترنت قطع — هكمل بالعقل المحلي لو مضبوط.', 'system'); });
+syncModeSelect();
+syncNetStatus();
+
+/* Collapse to floating avatar orb / close / drag window */
 async function setCollapsed(collapsed) {
   $('panel').classList.toggle('hidden', collapsed);
   $('orb').classList.toggle('hidden', !collapsed);
-  if (window.desktop && window.desktop.toggleCollapse) {
-    await window.desktop.toggleCollapse();
+  if (window.desktop && window.desktop.setCollapsed) {
+    await window.desktop.setCollapsed(collapsed);
   }
 }
 $('collapseBtn').addEventListener('click', () => setCollapsed(true));
-$('orb').addEventListener('click', () => setCollapsed(false));
+$('closeBtn').addEventListener('click', () => {
+  if (window.desktop && window.desktop.quitApp) window.desktop.quitApp();
+  else window.close();
+});
+
+/* Manual window drag (orb + panel header). A plain click still works:
+   movement under the threshold is a click; past it, it's a drag and the
+   click is suppressed. Native image drag is disabled in CSS/HTML so the
+   cursor never shows not-allowed. */
+function makeDraggable(el, { onClick = null, ignore = null } = {}) {
+  let startX = 0, startY = 0, lastX = 0, lastY = 0, dragging = false, moved = false;
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    if (ignore && e.target.closest(ignore)) return;
+    dragging = true; moved = false;
+    startX = lastX = e.screenX; startY = lastY = e.screenY;
+    el.setPointerCapture(e.pointerId);
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    if (!moved && Math.hypot(e.screenX - startX, e.screenY - startY) < 5) return;
+    if (!moved) { moved = true; document.body.classList.add('dragging'); }
+    const dx = e.screenX - lastX, dy = e.screenY - lastY;
+    lastX = e.screenX; lastY = e.screenY;
+    if ((dx || dy) && window.desktop && window.desktop.moveWindowBy) {
+      window.desktop.moveWindowBy(dx, dy);
+    }
+  });
+  const finish = (e) => {
+    if (!dragging) return;
+    dragging = false;
+    document.body.classList.remove('dragging');
+    if (!moved && onClick) onClick(e);
+    moved = false;
+  };
+  el.addEventListener('pointerup', finish);
+  el.addEventListener('pointercancel', finish);
+  el.addEventListener('dragstart', (e) => e.preventDefault());
+}
+makeDraggable($('orb'), { onClick: () => setCollapsed(false) });
+makeDraggable(document.querySelector('.header'), { ignore: 'button, select, input, a, label' });
 
 /* Welcome: empty hint in index.html greets the user */
 inputEl.focus();

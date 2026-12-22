@@ -1,5 +1,5 @@
 {
-  "description": "Nemo AI — cross-platform floating personal AI assistant (hybrid: cloud brain, local hands)",
+  "description": "Nemo AI — cross-platform floating personal AI assistant (hybrid: cloud + local brains, online and offline)",
   "devDependencies": {
     "electron": "^33.0.0",
     "electron-builder": "^25.0.0"
@@ -10,7 +10,7 @@
     "start": "electron .",
     "dist": "electron-builder"
   },
-  "version": "0.2.0",
+  "version": "0.3.1",
   "author": "Ahmed Ali",
   "license": "MIT",
   "build": {

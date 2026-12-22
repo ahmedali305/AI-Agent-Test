@@ -7,8 +7,8 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <button id="orb" class="orb hidden" title="افتح المساعد" aria-label="افتح المساعد">
-    <img src="assets/icon.png" alt="" />
+  <button id="orb" class="orb hidden" title="اسحبني لأي مكان، أو اضغط للفتح" aria-label="افتح المساعد">
+    <img src="assets/icon.png" alt="" draggable="false" />
     <span class="orb-dot"></span>
   </button>
 
@@ -16,41 +16,41 @@
     <header class="header">
       <div class="identity">
         <div class="avatar-wrap">
-          <img src="assets/icon.png" alt="Nemo AI" />
+          <img src="assets/icon.png" alt="Nemo AI" draggable="false" />
           <span class="status-dot"></span>
         </div>
         <div>
           <h1>Nemo AI</h1>
-          <p>هجين · عقل سحابي + إيدين محلية</p>
+          <p>Online + Offline</p>
+          <div class="net-status"><span id="netDot" class="net-dot on"></span><span id="netLabel">متصل</span>
+            <select id="headerMode" class="mode-select" aria-label="وضع العقول" title="وضع العقول">
+              <option value="auto">تلقائي</option><option value="cloud">سحابي فقط</option><option value="local">محلي فقط</option>
+            </select></div>
         </div>
       </div>
       <div class="header-actions">
         <button id="settingsBtn" class="icon-btn" title="الإعدادات" aria-label="الإعدادات"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
-        <button id="collapseBtn" class="icon-btn" title="صغّر للأفاتار العائم" aria-label="صغّر للأفاتار العائم"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+        <button id="collapseBtn" class="icon-btn" title="تصغير لأفاتار عائم" aria-label="تصغير لأفاتار عائم"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+        <button id="closeBtn" class="icon-btn close-btn" title="إغلاق نهائي" aria-label="إغلاق نهائي"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
     </header>
 
     <section id="settings" class="settings hidden">
-      <label>مزود العقل السحابي
-        <select id="provider">
+      <p class="hint">العقول بتتجرب بالترتيب من فوق لتحت. لو عقل وصل لحده اليومي (<bdi>429</bdi>) أو فشل، Nemo بيبدّل للي بعده تلقائيًا. حط كذا مفتاح مجاني + عقل محلي ويبقى عمليًا <bdi>unlimited</bdi>.</p>
+      <div id="brainsList" class="brains-list"></div>
+      <div class="add-brain-row">
+        <select id="presetSelect" aria-label="نوع العقل">
+          <option value="groq">Groq — سحابي مجاني</option>
+          <option value="gemini">Google Gemini — سحابي مجاني</option>
+          <option value="openrouter">OpenRouter — سحابي</option>
+          <option value="openai">OpenAI — سحابي</option>
+          <option value="ollama">Ollama — محلي Offline (بدون مفتاح)</option>
           <option value="custom">مخصص</option>
-          <option value="openai">OpenAI</option>
-          <option value="gemini">Google Gemini</option>
-          <option value="groq">Groq</option>
-          <option value="openrouter">OpenRouter</option>
         </select>
-      </label>
-      <label>رابط الـAPI <bdi>(OpenAI-compatible)</bdi>
-        <input id="baseUrl" type="url" dir="ltr" placeholder="https://api.openai.com/v1" />
-      </label>
-      <label>اسم النموذج
-        <input id="model" type="text" dir="ltr" placeholder="gpt-4o-mini" />
-      </label>
-      <label>مفتاح الـAPI
-        <input id="apiKey" type="password" dir="ltr" placeholder="API key" autocomplete="off" />
-      </label>
+        <button type="button" id="addBrainBtn" class="secondary-btn">+ ضيف عقل</button>
+      </div>
+      <p class="hint">المفاتيح بتتحفظ على جهازك بس. العقل المحلي محتاج Ollama مثبت وشغال، ونموذج زي <bdi>qwen2.5:3b</bdi> (الأفضل للعربي) أو <bdi>llama3.2:3b</bdi>.</p>
       <button id="saveSettings" class="primary-btn">حفظ الإعدادات</button>
-      <p class="hint">المفتاح بيتحفظ على جهازك بس في النسخة التجريبية دي. من غير مفتاح، المساعد بيشتغل في وضع تجريبي وبيجاوب عن حالة الجهاز فعليًا.</p>
     </section>
 
     <section class="agents-bar" aria-label="الـAgents">
@@ -62,7 +62,7 @@
 
     <section id="messages" class="messages" aria-live="polite">
       <div id="emptyHint" class="empty-hint">
-        <img src="assets/icon.png" alt="" />
+        <img src="assets/icon.png" alt="" draggable="false" />
         <p>اسألني عن أي حاجة، بأي لغة.<br />مونتاج، جرافيك، PDF، كود، شرح، أو حالة جهازك.</p>
       </div>
     </section>
@@ -89,6 +89,7 @@
     </form>
   </main>
 
+  <script src="brains.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

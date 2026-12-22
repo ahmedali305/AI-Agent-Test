@@ -49,15 +49,41 @@ ipcMain.handle('device-status', async () => {
   };
 });
 
-ipcMain.handle('toggle-collapse', () => {
-  collapsed = !collapsed;
-  if (collapsed) {
-    win.setSize(96, 96);
-  } else {
-    win.setSize(400, 620);
-  }
+const PANEL = { width: 400, height: 620 };
+const ORB = { width: 96, height: 96 };
+
+function clampToWorkArea(bounds) {
+  const display = screen.getDisplayMatching(bounds);
+  const area = display.workArea;
+  return {
+    ...bounds,
+    x: Math.min(Math.max(bounds.x, area.x), area.x + area.width - bounds.width),
+    y: Math.min(Math.max(bounds.y, area.y), area.y + area.height - bounds.height),
+  };
+}
+
+ipcMain.handle('window-move-by', (_e, dx, dy) => {
+  if (!win) return;
+  const b = win.getBounds();
+  win.setBounds(clampToWorkArea({ ...b, x: b.x + Math.round(dx), y: b.y + Math.round(dy) }));
+});
+
+ipcMain.handle('set-collapsed', (_e, next) => {
+  collapsed = Boolean(next);
+  const b = win.getBounds();
+  // Anchor the top-inline-end corner so the orb stays where the panel
+  // header was (and the panel reopens from the orb) instead of jumping.
+  const size = collapsed ? ORB : PANEL;
+  win.setBounds(clampToWorkArea({
+    x: b.x + b.width - size.width,
+    y: b.y,
+    width: size.width,
+    height: size.height,
+  }));
   return collapsed;
 });
+
+ipcMain.handle('quit-app', () => app.quit());
 
 app.whenReady().then(createWindow);
 app.on('window-all-closed', () => app.quit());
