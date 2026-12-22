@@ -1,4 +1,5 @@
-const { app, BrowserWindow, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, shell } = require('electron');
+const NemoSearch = require('./src/search.js');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
@@ -84,6 +85,21 @@ ipcMain.handle('set-collapsed', (_e, next) => {
 });
 
 ipcMain.handle('quit-app', () => app.quit());
+
+/* Web search runs in the main process (no CORS, proper User-Agent).
+   Only the query leaves the machine; results are ranked sources. */
+ipcMain.handle('search-sources', async (_e, query) => {
+  try {
+    return await NemoSearch.searchSources(String(query || ''), { fetchFn: fetch, timeoutMs: 7000 });
+  } catch (_) {
+    return [];
+  }
+});
+
+/* Open source links in the system browser — https only. */
+ipcMain.handle('open-external', async (_e, url) => {
+  if (NemoSearch.isHttps(url)) await shell.openExternal(url);
+});
 
 app.whenReady().then(createWindow);
 app.on('window-all-closed', () => app.quit());

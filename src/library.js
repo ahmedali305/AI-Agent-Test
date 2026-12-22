@@ -1,0 +1,145 @@
+'use strict';
+/* Nemo AI personal library (v0.3.2): explicit memories + prompt library
+   + export/import. Everything is LOCAL to this device/user — Nemo is a
+   product anyone can download; each person's data stays on their own
+   machine. Memories are saved ONLY when the user explicitly says
+   «احفظ إن… / remember that…» — never auto-extracted from chat, so
+   secrets mentioned in conversation are not silently stored.
+   Every record has a stable id + updatedAt so a future cloud-sync
+   phase (per-user accounts, row-level security) can merge safely.
+   API keys are NEVER exported. */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  if (root) root.NemoLibrary = api;
+})(typeof window !== 'undefined' ? window : null, function () {
+  const MEM_KEY = 'nemo_memories_v1';
+  const PROMPT_KEY = 'nemo_prompts_v1';
+  const MAX_MEMORIES = 200;
+  const MAX_PROMPTS = 200;
+  const EXPORT_APP = 'nemo-ai';
+  const EXPORT_VERSION = 1;
+
+  let counter = 0;
+  function makeId(prefix, now) {
+    counter += 1;
+    return `${prefix}${now.toString(36)}${counter.toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
+  }
+
+  /* «احفظ إن اسمي أحمد» / «افتكر إن…» / "remember that I like tea" */
+  function parseRememberCommand(text) {
+    const m = String(text || '').trim().match(
+      /^(?:احفظ|افتكر|تذكّر|تذكر)\s+(?:إن|ان|أن)\s+(.+)$/u,
+    ) || String(text || '').trim().match(/^remember\s+(?:that\s+)?(.+)$/i);
+    if (!m) return null;
+    const memory = m[1].trim();
+    return memory ? memory.slice(0, 500) : null;
+  }
+
+  /* «احفظ البرومبت ده: اشرح لي…» (text optional -> caller uses last msg) */
+  function parseSavePromptCommand(text) {
+    const t = String(text || '').trim();
+    const m = t.match(/^(?:احفظ\s+البرومبت\s+ده|save\s+this\s+prompt)\s*[:：]?\s*(.*)$/iu);
+    if (!m) return null;
+    return { text: (m[1] || '').trim().slice(0, 4000) };
+  }
+
+  function loadList(storage, key) {
+    try {
+      const data = JSON.parse(storage.getItem(key));
+      return Array.isArray(data) ? data.filter((r) => r && typeof r.id === 'string') : [];
+    } catch (_) { return []; }
+  }
+  function saveList(storage, key, list) {
+    try { storage.setItem(key, JSON.stringify(list)); return true; } catch (_) { return false; }
+  }
+
+  function addMemory(list, text, now = Date.now()) {
+    const clean = String(text || '').trim().slice(0, 500);
+    if (!clean) return null;
+    const existing = list.find((m) => m.text === clean);
+    if (existing) { existing.updatedAt = now; return existing; }
+    const rec = { id: makeId('m', now), text: clean, createdAt: now, updatedAt: now };
+    list.push(rec);
+    if (list.length > MAX_MEMORIES) list.splice(0, list.length - MAX_MEMORIES);
+    return rec;
+  }
+
+  function addPrompt(list, text, title, now = Date.now()) {
+    const clean = String(text || '').trim().slice(0, 4000);
+    if (!clean) return null;
+    const cleanTitle = String(title || '').trim().slice(0, 60)
+      || (clean.length > 42 ? `${clean.slice(0, 41)}…` : clean);
+    const rec = { id: makeId('p', now), title: cleanTitle, text: clean, createdAt: now, updatedAt: now };
+    list.push(rec);
+    if (list.length > MAX_PROMPTS) list.splice(0, list.length - MAX_PROMPTS);
+    return rec;
+  }
+
+  function deleteRecord(list, id) {
+    const i = list.findIndex((r) => r.id === id);
+    if (i < 0) return false;
+    list.splice(i, 1);
+    return true;
+  }
+
+  function memoryContext(memories, limit = 30) {
+    const items = (memories || []).slice(-limit);
+    if (!items.length) return '';
+    return '\n\nThings the user explicitly asked you to remember about them ' +
+      '(use naturally when relevant, do not recite unprompted):\n' +
+      items.map((m) => `- ${m.text}`).join('\n');
+  }
+
+  /* Export: chats + memories + prompts + non-sensitive settings.
+     Brains are exported WITHOUT apiKey — keys never leave the device. */
+  function buildExport({ chats, memories, prompts, settings }, now = Date.now()) {
+    return {
+      app: EXPORT_APP,
+      version: EXPORT_VERSION,
+      exportedAt: new Date(now).toISOString(),
+      chats: chats || [],
+      memories: memories || [],
+      prompts: prompts || [],
+      settings: {
+        mode: (settings && settings.mode) || 'auto',
+        searchEnabled: !settings || settings.searchEnabled !== false,
+        brains: ((settings && settings.brains) || []).map((b) => ({
+          name: b.name || '', kind: b.kind || 'cloud',
+          baseUrl: b.baseUrl || '', model: b.model || '',
+          // apiKey intentionally omitted
+        })),
+      },
+    };
+  }
+
+  function validateExport(data) {
+    if (!data || typeof data !== 'object') return 'الملف مش JSON صالح';
+    if (data.app !== EXPORT_APP) return 'الملف ده مش ملف تصدير من Nemo AI';
+    if (data.version !== EXPORT_VERSION) return 'إصدار ملف التصدير غير مدعوم';
+    for (const k of ['chats', 'memories', 'prompts']) {
+      if (data[k] !== undefined && !Array.isArray(data[k])) return `قسم ${k} تالف في الملف`;
+    }
+    return null;
+  }
+
+  /* Merge by id; newer updatedAt wins. Returns merged list + counts. */
+  function mergeRecords(existing, incoming) {
+    const byId = new Map((existing || []).map((r) => [r.id, r]));
+    let added = 0; let updated = 0;
+    for (const rec of incoming || []) {
+      if (!rec || typeof rec.id !== 'string') continue;
+      const cur = byId.get(rec.id);
+      if (!cur) { byId.set(rec.id, rec); added += 1; }
+      else if ((rec.updatedAt || 0) > (cur.updatedAt || 0)) { byId.set(rec.id, rec); updated += 1; }
+    }
+    return { list: [...byId.values()], added, updated };
+  }
+
+  return {
+    MEM_KEY, PROMPT_KEY, MAX_MEMORIES, MAX_PROMPTS, EXPORT_APP, EXPORT_VERSION,
+    parseRememberCommand, parseSavePromptCommand, loadList, saveList,
+    addMemory, addPrompt, deleteRecord, memoryContext,
+    buildExport, validateExport, mergeRecords,
+  };
+});

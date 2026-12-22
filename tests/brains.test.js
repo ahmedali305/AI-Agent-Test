@@ -54,5 +54,45 @@ const errRes = (status) => ({ ok: false, status, json: async () => ({}), text: a
   assert.strictEqual(PRESETS.ollama.baseUrl, 'http://localhost:11434/v1');
   console.log('PASS 7: keyless local usable, keyless cloud skipped, Ollama preset correct');
 
+  // 8) streaming: SSE deltas emitted progressively, stream:true sent
+  const sseRes = (chunks) => ({ ok: true, status: 200,
+    body: { getReader: () => { let i = 0; return { read: async () =>
+      i < chunks.length ? { done: false, value: new TextEncoder().encode(chunks[i++]) } : { done: true } }; } },
+    text: async () => '' });
+  const seen = [];
+  let sentBody = null;
+  r = await askWithFallback({ brains, mode: 'auto', online: true, buildBody: body,
+    onToken: (soFar) => seen.push(soFar),
+    fetchFn: async (url, opts) => { sentBody = JSON.parse(opts.body);
+      return sseRes(['data: {"choices":[{"delta":{"content":"أهلًا "}}]}\n',
+                     'data: {"choices":[{"delta":{"content":"بيك"}}]}\n\ndata: [DONE]\n']); } });
+  assert.strictEqual(r.text, 'أهلًا بيك');
+  assert.deepStrictEqual(seen, ['أهلًا ', 'أهلًا بيك']);
+  assert.strictEqual(sentBody.stream, true);
+  console.log('PASS 8: SSE streaming emits progressively');
+
+  // 9) failure BEFORE first token still falls back to next brain
+  r = await askWithFallback({ brains, mode: 'auto', online: true, buildBody: body,
+    onToken: () => {},
+    fetchFn: async (url) => url.includes('groq') ? errRes(429)
+      : sseRes(['data: {"choices":[{"delta":{"content":"من التاني"}}]}\n']) });
+  assert.strictEqual(r.text, 'من التاني'); assert.strictEqual(r.brain.name, 'Gemini');
+  console.log('PASS 9: pre-token failure falls back while streaming');
+
+  // 10) failure AFTER first token: no fallback, partial text preserved
+  let calls10 = 0;
+  await assert.rejects(
+    askWithFallback({ brains, mode: 'auto', online: true, buildBody: body,
+      onToken: () => {},
+      fetchFn: async () => { calls10 += 1; return { ok: true, status: 200,
+        body: { getReader: () => { let i = 0; return { read: async () => {
+          i += 1;
+          if (i === 1) return { done: false, value: new TextEncoder().encode('data: {"choices":[{"delta":{"content":"جزء"}}]}\n') };
+          throw new Error('connection dropped');
+        } }; } }, text: async () => '' }; } }),
+    (e) => e.streamInterrupted === true && e.partialText === 'جزء');
+  assert.strictEqual(calls10, 1, 'must not try another brain mid-message');
+  console.log('PASS 10: mid-stream failure aborts with partial, no brain mixing');
+
   console.log('\nALL TESTS PASSED');
 })().catch((e) => { console.error('FAIL:', e); process.exit(1); });

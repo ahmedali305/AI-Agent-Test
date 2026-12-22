@@ -51,6 +51,45 @@
       </div>
       <p class="hint">المفاتيح بتتحفظ على جهازك بس. العقل المحلي محتاج Ollama مثبت وشغال، ونموذج زي <bdi>qwen2.5:3b</bdi> (الأفضل للعربي) أو <bdi>llama3.2:3b</bdi>.</p>
       <button id="saveSettings" class="primary-btn">حفظ الإعدادات</button>
+
+      <div class="library">
+        <h2>ذاكرتي الشخصية</h2>
+        <p class="hint">قول «احفظ إن…» في الشات وأنا أفتكرها في كل محادثة. الحفظ صريح بس — مش بحفظ حاجة من كلامك العادي لوحدي. بياناتك على جهازك انت بس.</p>
+        <div id="memoriesList" class="library-list"></div>
+        <button type="button" id="clearMemories" class="secondary-btn danger-btn">امسح كل الذكريات</button>
+
+        <h2>مكتبة البرومبتات</h2>
+        <p class="hint">احفظ برومبت بـ«احفظ البرومبت ده: …» أو من هنا، ودوس عليه عشان يتحط في خانة الكتابة.</p>
+        <div class="add-prompt-row">
+          <input id="newPromptText" type="text" placeholder="اكتب برومبت تحفظه..." />
+          <button type="button" id="addPromptBtn" class="secondary-btn">+ احفظ</button>
+        </div>
+        <div id="promptsList" class="library-list"></div>
+
+        <h2>تصدير / استيراد بياناتي</h2>
+        <p class="hint">ملف JSON واحد لبياناتك وإعداداتك — <b>من غير مفاتيح API أبدًا</b>، هتحتاج تدخلها تاني على الجهاز&nbsp;الجديد.</p>
+        <div class="export-row">
+          <button type="button" id="exportBtn" class="secondary-btn">⬇ تصدير</button>
+          <label class="secondary-btn import-label">⬆ استيراد<input id="importInput" type="file" accept="application/json,.json" hidden /></label>
+        </div>
+      </div>
+    </section>
+
+    <section class="chats-bar" aria-label="المحادثات">
+      <button type="button" id="newChatBtn" class="new-chat-btn" title="افتح محادثة جديدة">+ محادثة جديدة</button>
+      <button type="button" id="searchToggle" class="chats-toggle search-toggle" aria-pressed="true" title="البحث في المصادر الموثوقة قبل الرد">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        <span>المصادر</span>
+      </button>
+      <button type="button" id="chatsToggle" class="chats-toggle" aria-expanded="false" title="المحادثات المحفوظة">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span>المحادثات</span><span id="chatsCount" class="chats-count">0</span>
+      </button>
+    </section>
+
+    <section id="chatsPanel" class="chats-panel hidden" aria-label="قائمة المحادثات المحفوظة">
+      <div id="chatsList" class="chats-list"></div>
+      <p class="hint chats-hint">المحادثات بتتحفظ على جهازك بس وبترجع بعد ما تقفل وتفتح.</p>
     </section>
 
     <section class="agents-bar" aria-label="الـAgents">
@@ -90,6 +129,9 @@
   </main>
 
   <script src="brains.js"></script>
+  <script src="chats.js"></script>
+  <script src="search.js"></script>
+  <script src="library.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

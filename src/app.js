@@ -1,6 +1,6 @@
 'use strict';
 
-/* Nemo AI v0.3.0 — hybrid: cloud brain, local hands.
+/* Nemo AI v0.3.2 — hybrid: cloud brain, local hands, saved chats.
    The cloud brain is any OpenAI-compatible chat API. Each user adds
    their own API key in Settings; no key is ever shipped in the code. */
 
@@ -49,8 +49,78 @@ const AGENTS = [
 ];
 
 let attachedImage = null; // data URL
-const spawnedAgents = new Set();
-const history = [];
+let sending = false; // chat switching/new/delete are locked while a reply is pending
+
+/* Saved conversations (v0.3.2). State persists in localStorage under
+   nemo_chats_v1; settings/brains (paa_settings) are untouched.
+   An empty draft chat lives in memory only until its first message,
+   so the saved list never fills with blanks. Switching is disabled
+   during sending — the simplest safe rule so a reply always lands in
+   the chat it was asked in. */
+const Chats = window.NemoChats;
+const chatState = Chats.loadState(localStorage);
+let activeChat = chatState.chats.find((c) => c.id === chatState.activeId) || Chats.createChat();
+chatState.activeId = activeChat.id;
+let quotaWarned = false;
+
+/* Personal library: explicit memories + prompt library (local only) */
+const Library = window.NemoLibrary;
+let memories = Library.loadList(localStorage, Library.MEM_KEY);
+let promptLibrary = Library.loadList(localStorage, Library.PROMPT_KEY);
+function persistLibrary() {
+  const ok = Library.saveList(localStorage, Library.MEM_KEY, memories)
+    && Library.saveList(localStorage, Library.PROMPT_KEY, promptLibrary);
+  if (!ok) renderMessage('مساحة الحفظ المحلية مليانة، فآخر حفظ ممكن ما يثبتش بعد القفل.', 'system');
+  renderLibrary();
+}
+function libraryItem(text, onDelete, onClick = null) {
+  const item = document.createElement(onClick ? 'button' : 'div');
+  item.className = 'library-item';
+  if (onClick) { item.type = 'button'; item.addEventListener('click', onClick); }
+  const span = document.createElement('span');
+  span.className = 'library-item-text'; span.dir = 'auto'; span.textContent = text; span.title = text;
+  const del = document.createElement('button');
+  del.type = 'button'; del.className = 'chat-item-del'; del.textContent = '×';
+  del.title = 'امسح'; del.setAttribute('aria-label', `امسح: ${text}`);
+  del.addEventListener('click', (e) => { e.stopPropagation(); onDelete(); });
+  item.append(span, del);
+  return item;
+}
+function renderLibrary() {
+  const memList = $('memoriesList');
+  const promptList = $('promptsList');
+  if (!memList || !promptList) return;
+  memList.innerHTML = memories.length ? '' : '<p class="library-empty">لسه مفيش ذكريات محفوظة.</p>';
+  for (const m of [...memories].reverse()) {
+    memList.appendChild(libraryItem(m.text, () => {
+      Library.deleteRecord(memories, m.id); persistLibrary();
+    }));
+  }
+  promptList.innerHTML = promptLibrary.length ? '' : '<p class="library-empty">لسه مفيش برومبتات محفوظة.</p>';
+  for (const pr of [...promptLibrary].reverse()) {
+    promptList.appendChild(libraryItem(pr.title, () => {
+      Library.deleteRecord(promptLibrary, pr.id); persistLibrary();
+    }, () => {
+      inputEl.value = pr.text; autoGrow();
+      $('settings').classList.add('hidden');
+      document.body.classList.remove('settings-open');
+      inputEl.focus();
+    }));
+  }
+}
+
+function persistChats() {
+  if (!chatState.chats.some((c) => c.id === activeChat.id)) {
+    chatState.chats.push(activeChat);
+  }
+  chatState.activeId = activeChat.id;
+  const res = Chats.saveState(localStorage, chatState);
+  if (!res.ok && !quotaWarned) {
+    quotaWarned = true;
+    renderMessage('مساحة الحفظ المحلية مليانة، فالمحادثة دي ممكن ما تتحفظش بعد القفل. امسح محادثات قديمة من قائمة المحادثات عشان تفضي مكان.', 'system');
+  }
+  renderChatsList();
+}
 
 /* Settings v2: { brains: [{name,baseUrl,model,apiKey,kind}], mode: auto|cloud|local }
    Migrates v1 single-brain {provider,baseUrl,model,apiKey} automatically. */
@@ -73,11 +143,14 @@ function loadSettings() {
     saveSettings(s);
   }
   if (!s.mode) s.mode = 'auto';
+  if (s.searchEnabled === undefined) s.searchEnabled = true;
   return s;
 }
 function saveSettings(s) { localStorage.setItem('paa_settings', JSON.stringify(s)); }
 
-function addMessage(text, kind = 'assistant', imageDataUrl = null) {
+function renderMessage(text, kind = 'assistant', imageDataUrl = null, beforeEl = null) {
+  const hint = $('emptyHint');
+  if (hint) hint.remove();
   const div = document.createElement('div');
   div.className = `msg msg-${kind}`;
   div.dir = 'auto';
@@ -89,23 +162,130 @@ function addMessage(text, kind = 'assistant', imageDataUrl = null) {
     div.appendChild(img);
   }
   div.appendChild(document.createTextNode(text));
-  messagesEl.appendChild(div);
-  messagesEl.scrollTop = messagesEl.scrollHeight;
+  if (beforeEl) messagesEl.insertBefore(div, beforeEl); else messagesEl.appendChild(div);
+  smoothScrollToBottom();
   return div;
 }
 
-function spawnAgentChip(agent) {
+/* Render + save into the active chat. Images are saved as a
+   '[صورة مرفقة]' note only — never base64 (localStorage quota). */
+function addMessage(text, kind = 'assistant', imageDataUrl = null, beforeEl = null) {
+  const savedText = imageDataUrl
+    ? (text ? `${text}\n[صورة مرفقة]` : '[صورة مرفقة]')
+    : text;
+  Chats.addMessage(activeChat, kind, savedText);
+  const div = renderMessage(text, kind, imageDataUrl, beforeEl);
+  persistChats();
+  return div;
+}
+
+/* Smooth motion helpers (v0.3.2): gentle auto-scroll + progressive
+   reveal for instant (non-streamed) replies. Real brain replies use
+   SSE streaming; device/demo replies reveal word-chunks quickly
+   (<= ~1s) so nothing pops in all at once. */
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+let scrollRaf = 0;
+function smoothScrollToBottom() {
+  if (scrollRaf) return;
+  scrollRaf = requestAnimationFrame(() => {
+    scrollRaf = 0;
+    messagesEl.scrollTo({ top: messagesEl.scrollHeight, behavior: reducedMotion.matches ? 'auto' : 'smooth' });
+  });
+}
+function revealText(div, fullText) {
+  return new Promise((resolve) => {
+    const words = String(fullText).split(/(\s+)/);
+    if (reducedMotion.matches || words.length < 8) { div.textContent = fullText; resolve(); return; }
+    const perTick = Math.max(1, Math.ceil(words.length / 36));
+    let i = 0;
+    div.classList.add('streaming');
+    const timer = setInterval(() => {
+      i = Math.min(words.length, i + perTick);
+      div.textContent = words.slice(0, i).join('');
+      smoothScrollToBottom();
+      if (i >= words.length) { clearInterval(timer); div.classList.remove('streaming'); resolve(); }
+    }, 24);
+  });
+}
+function finalizeAssistant(div, text, meta = null) {
+  div.classList.remove('typing', 'streaming');
+  div.textContent = text;
+  Chats.addMessage(activeChat, 'assistant', text, Date.now(), meta);
+  persistChats();
+  if (meta && (meta.sources?.length || meta.confidence)) renderSources(meta.sources || [], meta.confidence);
+  smoothScrollToBottom();
+}
+
+/* Sources + qualitative confidence under a reply. Built with DOM
+   text nodes only (no HTML injection from search results); links
+   open in the system browser, https only. */
+function renderSources(sources, confidenceLevel) {
+  const Search = window.NemoSearch;
+  const computed = Search.confidenceFor(sources);
+  const conf = confidenceLevel
+    ? { level: confidenceLevel, label: computed.label, detail: computed.detail }
+    : computed;
+  const box = document.createElement('div');
+  box.className = 'sources';
+  const head = document.createElement('div');
+  head.className = 'sources-head';
+  const title = document.createElement('span');
+  title.className = 'sources-title';
+  title.textContent = sources.length ? 'المصادر' : 'التحقق';
+  const badge = document.createElement('span');
+  badge.className = `confidence confidence-${conf.level}`;
+  badge.textContent = conf.label;
+  badge.title = conf.detail;
+  head.append(title, badge);
+  box.appendChild(head);
+  if (conf.detail) {
+    const hint = document.createElement('p');
+    hint.className = 'sources-hint';
+    hint.textContent = conf.detail;
+    box.appendChild(hint);
+  }
+  sources.forEach((src, i) => {
+    if (!Search.isHttps(src.url)) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'source-link';
+    btn.title = src.url;
+    const num = document.createElement('span'); num.className = 'source-num'; num.textContent = `[${i + 1}]`;
+    const name = document.createElement('span'); name.className = 'source-name'; name.dir = 'auto';
+    name.textContent = src.source ? `${src.source} — ${src.title}` : src.title;
+    const dom = document.createElement('span'); dom.className = 'source-domain'; dom.dir = 'ltr';
+    dom.textContent = src.domain || Search.hostnameOf(src.url);
+    btn.append(num, name, dom);
+    btn.addEventListener('click', () => {
+      if (window.desktop && window.desktop.openExternal) window.desktop.openExternal(src.url);
+      else window.open(src.url, '_blank', 'noopener');
+    });
+    box.appendChild(btn);
+  });
+  messagesEl.appendChild(box);
+  smoothScrollToBottom();
+  return box;
+}
+
+function renderAgentChips(activeAgentId = null) {
   const chips = $('agentChips');
-  chips.querySelectorAll('.chip-active').forEach((c) => c.classList.remove('chip-active'));
-  let chip = chips.querySelector(`[data-agent="${agent.id}"]`);
-  if (!chip) {
-    chip = document.createElement('span');
-    chip.className = 'chip';
+  chips.innerHTML = '<span class="chip chip-main">المدير</span>';
+  for (const id of activeChat.agents) {
+    const agent = AGENTS.find((a) => a.id === id);
+    if (!agent) continue;
+    const chip = document.createElement('span');
+    chip.className = `chip${id === activeAgentId ? ' chip-active' : ''}`;
     chip.dataset.agent = agent.id;
     chip.textContent = agent.name;
     chips.appendChild(chip);
   }
-  chip.classList.add('chip-active');
+}
+
+function spawnAgentChip(agent) {
+  const isNew = !activeChat.agents.includes(agent.id);
+  Chats.noteAgent(activeChat, agent.id);
+  renderAgentChips(agent.id);
+  return isNew;
 }
 
 function routeAgent(text) {
@@ -141,15 +321,15 @@ async function getDeviceStatus() {
   return lines.join('\n');
 }
 
-async function askBrain(agent, userText, imageDataUrl) {
+async function askBrain(agent, userText, imageDataUrl, priorHistory, onToken, sourceContext = '') {
   const s = loadSettings();
   const system =
     `${agent.persona} You are Nemo AI, a personal assistant living on the user's laptop. ` +
     'Always reply in the same language the user wrote in (Arabic, English, French, Spanish, German, or any other). ' +
     'Answer like a scientific encyclopedia: structured, precise, with examples where useful. ' +
-    'If a fact may be outdated or uncertain, say so instead of guessing.';
+    'If a fact may be outdated or uncertain, say so instead of guessing.' + Library.memoryContext(memories) + sourceContext;
   const result = await askWithFallback({
-    brains: s.brains, mode: s.mode, online: navigator.onLine,
+    brains: s.brains, mode: s.mode, online: navigator.onLine, onToken,
     fetchFn: (url, opts) => fetch(url, opts),
     buildBody: (brain) => {
       // Images go only to cloud (vision) brains; local text models get text only.
@@ -158,17 +338,10 @@ async function askBrain(agent, userText, imageDataUrl) {
            { type: 'image_url', image_url: { url: imageDataUrl } }]
         : (userText || 'Describe this image.');
       return { model: brain.model, messages: [
-        { role: 'system', content: system }, ...history.slice(-10), { role: 'user', content }] };
+        { role: 'system', content: system }, ...priorHistory, { role: 'user', content }] };
     },
   });
-  if (result.fallbackUsed) {
-    const kindLabel = result.brain.kind === 'local' ? 'محلي (Offline)' : 'سحابي';
-    addMessage(`رد عليك عقل ${kindLabel}: ${result.brain.name}`, 'system');
-    if (imageDataUrl && result.brain.kind === 'local') {
-      addMessage('ملحوظة: الصورة ما اتبعتتش للعقل المحلي لأنه نصي؛ فهم الصور محتاج عقل سحابي Vision.', 'system');
-    }
-  }
-  return result.text;
+  return result; // caller renders fallback note + finalizes the bubble
 }
 
 function demoReply(userText) {
@@ -181,28 +354,76 @@ function demoReply(userText) {
 
 async function handleSend(userText) {
   const text = userText.trim();
-  if (!text && !attachedImage) return;
+  if ((!text && !attachedImage) || sending) return;
   const image = attachedImage;
   clearImage();
-  const hint = $('emptyHint');
-  if (hint) hint.remove();
+  const priorHistory = Chats.historyFor(activeChat, 10);
 
   addMessage(text, 'user', image);
   inputEl.value = '';
   autoGrow();
-  sendBtn.disabled = true;
+  sending = true;
+  syncChatControls();
 
   const agent = routeAgent(text);
-  spawnAgentChip(agent);
-  if (!spawnedAgents.has(agent.id)) {
-    spawnedAgents.add(agent.id);
+  if (spawnAgentChip(agent)) {
     addMessage(`المدير أنشأ ${agent.name}`, 'system');
   }
-  const typing = addMessage('بيفكر', 'assistant');
-  typing.classList.add('typing');
+  const bubble = renderMessage('بيفكر', 'assistant');
+  bubble.classList.add('typing');
+  const onToken = (soFar) => {
+    bubble.classList.remove('typing');
+    bubble.classList.add('streaming');
+    bubble.textContent = soFar;
+    smoothScrollToBottom();
+  };
 
+  let sources = [];
+  let meta = null;
   try {
     let reply;
+    /* Explicit memory / prompt commands — handled locally, no brain. */
+    const remember = Library.parseRememberCommand(text);
+    const savePrompt = remember ? null : Library.parseSavePromptCommand(text);
+    if (remember) {
+      Library.addMemory(memories, remember);
+      persistLibrary();
+      reply = `حفظتها في ذاكرتك الشخصية على جهازك: «${remember}». هافتكرها في محادثاتنا الجاية، وتقدر تمسحها من الإعدادات.`;
+      await revealText(bubble, reply);
+      finalizeAssistant(bubble, reply);
+      return;
+    }
+    if (savePrompt) {
+      const promptText = savePrompt.text
+        || [...activeChat.messages].reverse().find((m) => m.role === 'user' && m.text !== text)?.text
+        || '';
+      if (promptText) {
+        const rec = Library.addPrompt(promptLibrary, promptText);
+        persistLibrary();
+        reply = `حفظت البرومبت في مكتبتك بعنوان: «${rec.title}». هتلاقيه في الإعدادات، ودوس عليه عشان تستخدمه تاني.`;
+      } else {
+        reply = 'اكتب البرومبت بعد الأمر كده: «احفظ البرومبت ده: نص البرومبت».';
+      }
+      await revealText(bubble, reply);
+      finalizeAssistant(bubble, reply);
+      return;
+    }
+    /* Web search + sources for factual questions (toggleable). */
+    const Search = window.NemoSearch;
+    if (!image && loadSettings().searchEnabled !== false && Search.needsSearch(text, agent.id)) {
+      if (!navigator.onLine) {
+        meta = { sources: [], confidence: 'unverified' };
+      } else {
+        bubble.textContent = 'بيبحث في المصادر';
+        try {
+          sources = (window.desktop && window.desktop.searchSources)
+            ? await window.desktop.searchSources(text)
+            : await Search.searchSources(text, { fetchFn: (u, o) => fetch(u, o), timeoutMs: 7000 });
+        } catch (_) { sources = []; }
+        meta = { sources, confidence: Search.confidenceFor(sources).level };
+        bubble.textContent = 'بيفكر';
+      }
+    }
     if (agent.id === 'device' && !image) {
       reply = await getDeviceStatus(); // local hands: no cloud needed
     } else {
@@ -217,18 +438,31 @@ async function handleSend(userText) {
       } else if (image && !queue.some((b) => b.kind !== 'local')) {
         reply = 'الصورة محتاجة عقل سحابي Vision؛ العقل المحلي الحالي نصي بس. ضيف عقل سحابي من الإعدادات أو ابعت سؤال نصي.';
       } else {
-        reply = await askBrain(agent, text, image);
+        const result = await askBrain(agent, text, image, priorHistory, onToken, window.NemoSearch.buildSourceContext(sources));
+        reply = result.text;
+        if (result.fallbackUsed) {
+          const kindLabel = result.brain.kind === 'local' ? 'محلي (Offline)' : 'سحابي';
+          addMessage(`رد عليك عقل ${kindLabel}: ${result.brain.name}`, 'system', null, bubble);
+          if (image && result.brain.kind === 'local') {
+            addMessage('ملحوظة: الصورة ما اتبعتتش للعقل المحلي لأنه نصي؛ فهم الصور محتاج عقل سحابي Vision.', 'system', null, bubble);
+          }
+        }
       }
     }
-    typing.remove();
-    addMessage(reply, 'assistant');
-    history.push({ role: 'user', content: text });
-    history.push({ role: 'assistant', content: reply });
+    if (bubble.textContent !== reply) await revealText(bubble, reply);
+    finalizeAssistant(bubble, reply, meta);
   } catch (err) {
-    typing.remove();
-    addMessage(`كل العقول المضبوطة فشلت:\n${err.message}\nاتأكد من المفاتيح وأسماء النماذج في الإعدادات، ولو بتستخدم Ollama اتأكد إنه شغال.`, 'assistant');
+    if (err.streamInterrupted && err.partialText) {
+      // Brain died mid-reply: keep what was shown, never mix in another brain.
+      finalizeAssistant(bubble, err.partialText, meta);
+      addMessage('الرد اتقطع في النص بسبب مشكلة في الاتصال بالعقل. اللي وصلك فوق ده الجزء اللي اكتمل؛ ابعت سؤالك تاني عشان أكمل.', 'system');
+    } else {
+      bubble.remove();
+      addMessage(`كل العقول المضبوطة فشلت:\n${err.message}\nاتأكد من المفاتيح وأسماء النماذج في الإعدادات، ولو بتستخدم Ollama اتأكد إنه شغال.`, 'assistant');
+    }
   } finally {
-    sendBtn.disabled = false;
+    sending = false;
+    syncChatControls();
     inputEl.focus();
   }
 }
@@ -297,7 +531,7 @@ if (SpeechRecognition) {
   });
 } else {
   micBtn.addEventListener('click', () => {
-    addMessage('المايك مش مدعوم في البيئة دي. جربه في Chrome، أو في نسخة سطح المكتب بعد تفعيل خدمة تحويل الكلام لنص سحابيًا.', 'assistant');
+    renderMessage('المايك مش مدعوم في البيئة دي. جربه في Chrome، أو في نسخة سطح المكتب بعد تفعيل خدمة تحويل الكلام لنص سحابيًا.', 'assistant');
   });
 }
 
@@ -361,7 +595,7 @@ $('saveSettings').addEventListener('click', () => {
   syncModeSelect();
   $('settings').classList.add('hidden');
   document.body.classList.remove('settings-open');
-  addMessage(`اتحفظت الإعدادات على جهازك: ${s.brains.length} عقل. اسألني أي حاجة دلوقتي.`, 'system');
+  renderMessage(`اتحفظت الإعدادات على جهازك: ${s.brains.length} عقل. اسألني أي حاجة دلوقتي.`, 'system');
 });
 
 /* Mode selector (header) + online/offline indicator */
@@ -375,10 +609,21 @@ function syncNetStatus() {
   $('netLabel').textContent = on ? 'متصل' : 'غير متصل';
   document.querySelectorAll('.status-dot, .orb-dot').forEach((d) => { d.style.background = on ? '#2ee06f' : '#e5a13d'; });
 }
-window.addEventListener('online', () => { syncNetStatus(); addMessage('رجع الإنترنت — العقول السحابية متاحة تاني.', 'system'); });
-window.addEventListener('offline', () => { syncNetStatus(); addMessage('الإنترنت قطع — هكمل بالعقل المحلي لو مضبوط.', 'system'); });
+window.addEventListener('online', () => { syncNetStatus(); renderMessage('رجع الإنترنت — العقول السحابية متاحة تاني.', 'system'); });
+window.addEventListener('offline', () => { syncNetStatus(); renderMessage('الإنترنت قطع — هكمل بالعقل المحلي لو مضبوط.', 'system'); });
 syncModeSelect();
 syncNetStatus();
+function syncSearchToggle() {
+  $('searchToggle').setAttribute('aria-pressed', String(loadSettings().searchEnabled !== false));
+}
+$('searchToggle').addEventListener('click', () => {
+  const s = loadSettings();
+  s.searchEnabled = s.searchEnabled === false ? true : false;
+  saveSettings(s);
+  syncSearchToggle();
+  renderMessage(s.searchEnabled ? 'البحث في المصادر مفعّل — الأسئلة المعلوماتية هتتحقق من مصادر موثوقة قبل الرد.' : 'البحث في المصادر متوقف — الردود من العقل مباشرة من غير تحقق.', 'system');
+});
+syncSearchToggle();
 
 /* Collapse to floating avatar orb / close / drag window */
 async function setCollapsed(collapsed) {
@@ -431,7 +676,206 @@ function makeDraggable(el, { onClick = null, ignore = null } = {}) {
 makeDraggable($('orb'), { onClick: () => setCollapsed(false) });
 makeDraggable(document.querySelector('.header'), { ignore: 'button, select, input, a, label' });
 
-/* Welcome: empty hint in index.html greets the user */
+/* Saved conversations UI (v0.3.2) */
+function formatChatDate(ts) {
+  try {
+    return new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(ts));
+  } catch (_) {
+    return new Date(ts).toLocaleString();
+  }
+}
+
+function renderChatsList() {
+  const saved = chatState.chats.filter((c) => c.messages.length > 0);
+  $('chatsCount').textContent = String(saved.length);
+  const list = $('chatsList');
+  list.innerHTML = '';
+  if (!saved.length) {
+    list.innerHTML = '<p class="chats-empty">لسه مفيش محادثات محفوظة.<br />ابعت أول رسالة وهتتحفظ هنا تلقائيًا.</p>';
+    return;
+  }
+  const sorted = [...saved].sort((a, b) => b.updatedAt - a.updatedAt);
+  for (const chat of sorted) {
+    const item = document.createElement('div');
+    item.className = `chat-item${chat.id === activeChat.id ? ' active' : ''}`;
+    item.setAttribute('role', 'button');
+    item.tabIndex = 0;
+    item.title = chat.title;
+    const main = document.createElement('span');
+    main.className = 'chat-item-main';
+    const titleRow = document.createElement('span');
+    titleRow.className = 'chat-item-title-row';
+    const title = document.createElement('span');
+    title.className = 'chat-item-title';
+    title.dir = 'auto';
+    title.textContent = chat.title;
+    titleRow.appendChild(title);
+    if (chat.id === activeChat.id) {
+      const current = document.createElement('span');
+      current.className = 'chat-current-badge';
+      current.textContent = 'الحالية';
+      titleRow.appendChild(current);
+    }
+    const date = document.createElement('span');
+    date.className = 'chat-item-date';
+    date.textContent = formatChatDate(chat.updatedAt);
+    main.append(titleRow, date);
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'chat-item-del';
+    del.textContent = '×';
+    del.title = 'امسح المحادثة دي';
+    del.setAttribute('aria-label', `امسح محادثة: ${chat.title}`);
+    del.addEventListener('click', (e) => { e.stopPropagation(); deleteSavedChat(chat.id); });
+    item.append(main, del);
+    item.addEventListener('click', () => openChat(chat.id));
+    item.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openChat(chat.id); }
+    });
+    list.appendChild(item);
+  }
+}
+
+function renderActiveChat() {
+  messagesEl.innerHTML = '';
+  if (!activeChat.messages.length) {
+    messagesEl.innerHTML = `<div id="emptyHint" class="empty-hint">
+        <img src="assets/icon.png" alt="" draggable="false" />
+        <p>اسألني عن أي حاجة، بأي لغة.<br />مونتاج، جرافيك، PDF، كود، شرح، أو حالة جهازك.</p>
+      </div>`;
+  } else {
+    for (const m of activeChat.messages) {
+      renderMessage(m.text, m.role);
+      if (m.role === 'assistant' && (m.sources?.length || m.confidence)) {
+        renderSources(m.sources || [], m.confidence);
+      }
+    }
+  }
+  renderAgentChips();
+  renderChatsList();
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+
+function setChatsPanelOpen(open) {
+  $('chatsPanel').classList.toggle('hidden', !open);
+  $('chatsToggle').setAttribute('aria-expanded', String(open));
+  document.body.classList.toggle('chats-open', open);
+  if (open) renderChatsList();
+}
+
+function syncChatControls() {
+  sendBtn.disabled = sending;
+  $('newChatBtn').disabled = sending;
+  $('chatsToggle').disabled = sending;
+  document.querySelectorAll('.quick-actions button').forEach((b) => { b.disabled = sending; });
+  if (sending) setChatsPanelOpen(false);
+}
+
+function openChat(id) {
+  if (sending || id === activeChat.id) return;
+  const chat = chatState.chats.find((c) => c.id === id);
+  if (!chat) return;
+  activeChat = chat;
+  chatState.activeId = chat.id;
+  persistChats();
+  renderActiveChat();
+  inputEl.focus();
+}
+
+function startNewChat() {
+  if (sending) return;
+  if (!activeChat.messages.length) { inputEl.focus(); return; } // already a fresh draft
+  activeChat = Chats.createChat();
+  chatState.activeId = activeChat.id;
+  persistChats();
+  renderActiveChat();
+  inputEl.focus();
+}
+
+function deleteSavedChat(id) {
+  if (sending) return;
+  const wasActive = id === activeChat.id;
+  Chats.deleteChat(chatState, id);
+  if (wasActive) {
+    const next = [...chatState.chats].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    activeChat = next || Chats.createChat();
+    chatState.activeId = activeChat.id;
+  }
+  persistChats();
+  renderActiveChat();
+}
+
+$('newChatBtn').addEventListener('click', startNewChat);
+$('chatsToggle').addEventListener('click', () => {
+  if (sending) return;
+  setChatsPanelOpen($('chatsPanel').classList.contains('hidden'));
+});
+
+/* Library UI: add prompt, clear memories, export/import */
+$('addPromptBtn').addEventListener('click', () => {
+  const text = $('newPromptText').value.trim();
+  if (!text) return;
+  Library.addPrompt(promptLibrary, text);
+  $('newPromptText').value = '';
+  persistLibrary();
+});
+$('clearMemories').addEventListener('click', () => {
+  if (!memories.length) return;
+  if (!window.confirm('تمسح كل ذكرياتك الشخصية المحفوظة؟ ده مش هيتمسح من المحادثات نفسها.')) return;
+  memories = [];
+  persistLibrary();
+});
+$('exportBtn').addEventListener('click', () => {
+  const data = Library.buildExport({
+    chats: chatState.chats, memories, prompts: promptLibrary, settings: loadSettings(),
+  });
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `nemo-export-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+  renderMessage('اتصدّرت بياناتك في ملف JSON (محادثات + ذاكرة + برومبتات + إعدادات) من غير مفاتيح API.', 'system');
+});
+$('importInput').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  let data;
+  try { data = JSON.parse(await file.text()); } catch (_) {
+    renderMessage('الاستيراد فشل: الملف مش JSON صالح. اختار ملف تصدير من Nemo.', 'system');
+    return;
+  }
+  const problem = Library.validateExport(data);
+  if (problem) {
+    renderMessage(`الاستيراد فشل: ${problem}.`, 'system');
+    return;
+  }
+  const chatsMerge = Library.mergeRecords(chatState.chats, data.chats || []);
+  chatState.chats = chatsMerge.list;
+  const memMerge = Library.mergeRecords(memories, data.memories || []);
+  memories = memMerge.list;
+  const promptMerge = Library.mergeRecords(promptLibrary, data.prompts || []);
+  promptLibrary = promptMerge.list;
+  const s = loadSettings();
+  if (data.settings) {
+    if (data.settings.mode) s.mode = data.settings.mode;
+    if (data.settings.searchEnabled !== undefined) s.searchEnabled = data.settings.searchEnabled;
+    for (const b of data.settings.brains || []) {
+      if (b.baseUrl && !s.brains.some((x) => x.baseUrl === b.baseUrl && x.model === b.model)) {
+        s.brains.push({ ...b, apiKey: '' }); // keys are never imported
+      }
+    }
+    saveSettings(s);
+    syncModeSelect(); syncSearchToggle();
+  }
+  persistChats(); persistLibrary(); renderActiveChat();
+  renderMessage(`تم الاستيراد والدمج: ${chatsMerge.added + chatsMerge.updated} محادثة، ${memMerge.added + memMerge.updated} ذكرى، ${promptMerge.added + promptMerge.updated} برومبت. مفاتيح API مش بتتنقل — دخّلها تاني من الإعدادات لو ضفت عقول جديدة.`, 'system');
+});
+renderLibrary();
+
+/* Restore the last active conversation (or a clean draft on first run) */
+renderActiveChat();
 inputEl.focus();
 
 /* Keyboard access for image upload label */
