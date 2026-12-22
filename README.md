@@ -1,5 +1,26 @@
 # Nemo AI — مساعدك الشخصي العائم
 
+## v0.9.1 — Device health on demand + Egyptian curricula
+
+Device health ONLY when Ahmed asks («عرفني حالة الجهاز / الرامات /
+CPU»): permission prompt first (stored by main, revocable in
+Settings → General), then a real report — CPU usage, RAM, disk,
+battery charge/health, temperature where the OS exposes it
+(Windows WMI, Linux sysfs, macOS pmset), honest "unavailable"
+otherwise, warning thresholds. No permanent dashboard, no polling.
+Egyptian + worldwide university curricula catalog + browser/search (country selector, official portals per country): kindergarten KG1–KG2,
+primary 1–6 (per-grade subjects), preparatory 1–3, secondary 1–3,
+and 57 university specialties in 8 groups including full medical
+faculties with core subjects. Books open from official sources
+(Ministry student-books library, e-library, e-learning portal,
+Egyptian Knowledge Bank, Supreme Council of Universities, Ministry
+of Higher Education) so updates come from the source; university
+curricula honestly vary by university/faculty/program/year.
+
+## v0.9.0 — Agent OS
+
+GitHub Release update check, approved device control (open apps/files/folders, organize files with manifest, nothing deleted), recurring scheduled tasks while Nemo is open, relevance-ranked long memory, key-free sync bundle import/export + PWA companion in `src/pwa`, and Windows NSIS installer config/scripts (`build-installer.ps1`). Installer is unsigned until a code-signing certificate is added, so SmartScreen may warn. Real-motion free video remains unavailable: Veo with a Gemini key, otherwise honest animated fallback.
+
 ## v0.8.0 — Composer typing after deleting chats (critical fix)
 
 Deleting old chats no longer kills typing: the native

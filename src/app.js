@@ -35,6 +35,13 @@ const Simulations = window.NemoSimulations;
 const Projects = window.NemoProjects;
 const Languages = window.NemoLanguages;
 const CodeReview = window.NemoCodeReview;
+const AgentOS = window.NemoAgentOS;
+const DeviceHealth = window.NemoDeviceHealth;
+const EgyptCurricula = window.NemoEgyptCurricula;
+const MathPhysics = window.NemoMathPhysics;
+const Islamic = window.NemoIslamic;
+const DatabaseCv = window.NemoDatabaseCv;
+const Accountant = window.NemoAccountant;
 /* Reply language (v0.5.1, Ahmed): every RESULT follows the language
    he typed/spoke in, independent of app UI language. rt() = result
    strings in the reply language; t() = UI chrome in app language.
@@ -960,6 +967,36 @@ async function getDeviceStatus() {
   return lines.join('\n');
 }
 
+
+/* v0.9.1 device health ON DEMAND (Ahmed): only when he asks
+   («عرفني حالة الجهاز / الرامات / CPU»). Permission is requested
+   first, stored by main, revocable in Settings → General. No
+   permanent dashboard and no background polling, ever. */
+async function ensureHealthPermission() {
+  if (!window.desktop || !desktop.deviceHealth) return false;
+  try {
+    const cur = await desktop.deviceHealthPermission({});
+    if (cur && cur.granted) return true;
+  } catch (_) {}
+  const ok = await nemoConfirm(rt('healthPermissionPrompt'),
+    { yesLabel: rt('healthAllow'), danger: false });
+  if (!ok) return false;
+  try { await desktop.deviceHealthPermission({ granted: true }); } catch (_) {}
+  syncHealthToggle();
+  return true;
+}
+async function deviceHealthReply() {
+  if (!(await ensureHealthPermission())) return rt('healthPermissionDenied');
+  const r = await desktop.deviceHealth();
+  if (!r || !r.ok) return rt('healthFailed', { reason: (r && r.error) || 'unknown' });
+  return DeviceHealth.formatReport(r.metrics, currentReplyLang);
+}
+async function syncHealthToggle() {
+  const el = $('deviceHealthToggle');
+  if (!el || !window.desktop || !desktop.deviceHealthPermission) return;
+  try { const cur = await desktop.deviceHealthPermission({}); el.checked = !!(cur && cur.granted); } catch (_) {}
+}
+
 async function askBrain(agent, userText, imageDataUrl, priorHistory, onToken, sourceContext = '', corrective = false, brainsOverride = null, replyLang = null, tinyImageDataUrl = null, regenOpts = null, thinkOpts = null) {
   const s = loadSettings();
   /* v0.8.1 smarter thinking: route by complexity, plan/verify/
@@ -1000,7 +1037,7 @@ async function askBrain(agent, userText, imageDataUrl, priorHistory, onToken, so
     agentId: agent.id,
     corrective,
     languageInstruction: Lang.instructionFor(replyLang || currentReplyLang),
-    memoryContext: Library.memoryContext(memories),
+    memoryContext: Library.memoryContext(AgentOS.rankMemories(memories, userText, 12)),
     sourceContext,
   }) + (planText ? '\n\nInternal plan to follow (do not repeat it verbatim):\n' + planText : '') + (regenOpts ? '\n\n' + Regen.variationInstruction(
     Lang.nameFor(replyLang || currentReplyLang), regenOpts.previousReply, regenOpts.strong) : '');
@@ -1769,7 +1806,7 @@ function renderReminders() {
     doneBtn.className = 'chat-item-del'; doneBtn.textContent = '✓'; doneBtn.title = t('reminderDone');
     doneBtn.addEventListener('click', () => {
       const all = loadReminders(); const x = all.find((y) => y.id === r.id);
-      if (x) x.done = !x.done; saveReminders(all); renderReminders();
+      if (x) x.done = !x.done; saveReminders(all); renderReminders(); renderTasks();
     });
     const delBtn = document.createElement('button'); delBtn.type = 'button';
     delBtn.className = 'chat-item-del'; delBtn.textContent = '×'; delBtn.title = t('reminderDelete');
@@ -1795,6 +1832,12 @@ function checkReminders() {
   if (changed) { saveReminders(list); renderReminders(); }
 }
 setInterval(checkReminders, 20000);
+/* v0.9.0 scheduled tasks + update/sync/device wiring */
+function loadTasks(){try{return JSON.parse(localStorage.getItem('nemo_tasks_v1'))||[];}catch(_){return[];}}
+function saveTasks(x){localStorage.setItem('nemo_tasks_v1',JSON.stringify(x));}
+function renderTasks(){const box=$('tasksList');if(!box)return;const list=loadTasks();box.innerHTML=list.length?'':`<p class="library-empty">${t('tasksEmpty')}</p>`;for(const task of list){const item=document.createElement('div');item.className='library-item';const span=document.createElement('span');span.className='library-item-text';span.dir='auto';span.textContent=`🗓️ ${task.title} — ${task.recurrence} — ${new Date(task.nextAt).toLocaleString()}`;const del=document.createElement('button');del.type='button';del.className='chat-item-del';del.textContent='×';del.addEventListener('click',()=>{saveTasks(loadTasks().filter(y=>y.id!==task.id));renderTasks();});item.append(span,del);box.appendChild(item);}}
+function checkTasks(){const now=Date.now();let list=loadTasks(),changed=false;list=list.map(task=>{if(task.nextAt<=now){changed=true;renderMessage(rt('taskDue',{title:task.title}),'system');try{if(window.desktop&&desktop.notify)desktop.notify({title:'Nemo AI',body:task.title});}catch(_){}return AgentOS.advanceTask(task,now);}return task;});if(changed){saveTasks(list);renderTasks();}}
+setInterval(checkTasks,20000);renderTasks();
 async function handleDocument(doc, text, bubble, agent) {
   const question = text || 'Summarize this document: key points, structure, and anything important.';
   const prompt = Docs.buildQAPrompt({ question, document: doc });
@@ -2649,7 +2692,7 @@ function renderWorkTabs() {
       const img = document.createElement('img');
       img.className = 'tab-favicon'; img.src = tab.favicon; img.alt = '';
       icon.appendChild(img);
-    } else icon.textContent = tab.type === 'terminal' ? '💻' : tab.type === 'review' ? '🔍' : '🌐';
+    } else icon.textContent = tab.type === 'terminal' ? '💻' : tab.type === 'review' ? '🔍' : tab.type === 'curriculum' ? '📚' : '🌐';
     const title = document.createElement('span');
     title.className = 'tab-title'; title.textContent = tab.title; title.title = tab.title;
     const close = document.createElement('button');
@@ -2681,9 +2724,12 @@ function renderWorkTabs() {
 function applyWorkTab(tab) {
   const term = tab.type === 'terminal';
   const review = tab.type === 'review';
+  const curr = tab.type === 'curriculum';
   $('terminalPane').classList.toggle('hidden', !term);
-  $('previewPane').classList.toggle('hidden', term || review);
+  $('previewPane').classList.toggle('hidden', term || review || curr);
   if ($('reviewPane')) $('reviewPane').classList.toggle('hidden', !review);
+  if ($('curriculumPane')) $('curriculumPane').classList.toggle('hidden', !curr);
+  if (curr) { renderCurriculum(); renderWorkTabs(); return; }
   if (review) { renderCodeReview(tab); renderWorkTabs(); return; }
   if (term) {
     const d = tab.data || {};
@@ -2719,7 +2765,7 @@ function activateWorkTab(id) {
 function createWorkTab(type, title, data) {
   snapshotWorkTab();
   workTabSeq += 1;
-  let tabTitle = title || (type === 'terminal' ? 'Terminal' : 'Browser');
+  let tabTitle = title || (type === 'terminal' ? 'Terminal' : type === 'curriculum' ? t('currTitle') : 'Browser');
   if (!title && type === 'terminal') {
     const nums = workTabs.filter((t) => t.type === 'terminal')
       .map((t) => { const m = /^Terminal(?: (\d+))?$/.exec(t.title); return m ? Number(m[1] || 1) : 0; });
@@ -2786,6 +2832,71 @@ function showWorkPanel(tab, opts) {
    webview (history/scroll survive tab switches), with Chrome/Brave
    chrome: back/forward/reload, address pill + lock, bookmark star +
    bookmarks bar, favicons, loading spinner, localized error page. */
+
+/* Egyptian curricula browser (v0.9.1): stage/grade/subject/specialty
+   search over the catalog; books open from official sources. */
+function renderCurriculum() {
+  const stageSel = $('currStage'); const gradeSel = $('currGrade');
+  if (!stageSel || !EgyptCurricula) return;
+  if (!stageSel.options.length) {
+    stageSel.innerHTML = `<option value="">${t('currAllStages')}</option>`
+      + EgyptCurricula.STAGES.map((st) => `<option value="${st.id}">${st.label}</option>`).join('');
+    stageSel.addEventListener('change', renderCurriculum);
+    gradeSel.addEventListener('change', renderCurriculum);
+    const countrySel0 = $('currCountry');
+    if (countrySel0) {
+      countrySel0.innerHTML = '<option value="">🌍</option>'
+        + EgyptCurricula.WORLD_SOURCES.map((x) => `<option value="${x.country}">${x.country}</option>`).join('');
+      countrySel0.addEventListener('change', renderCurriculum);
+    }
+    $('currSearch').addEventListener('input', renderCurriculum);
+  }
+  const stage = stageSel.value || '';
+  const st = EgyptCurricula.STAGES.find((x) => x.id === stage);
+  const prevGrade = gradeSel.value;
+  gradeSel.innerHTML = `<option value="">${t('currAllGrades')}</option>`
+    + (st ? st.grades.map((g) => `<option value="${g.grade}">${g.label}</option>`).join('') : '');
+  gradeSel.value = [...gradeSel.options].some((o) => o.value === prevGrade) ? prevGrade : '';
+  gradeSel.disabled = !st || !st.grades.length;
+  const q = $('currSearch').value.trim();
+  let rows = q ? EgyptCurricula.search(q) : EgyptCurricula.filterCatalog({});
+  if (stage) rows = rows.filter((r) => r.stage === stage);
+  if (gradeSel.value) rows = rows.filter((r) => r.grade === Number(gradeSel.value));
+  const srcBox = $('currSources'); srcBox.innerHTML = '';
+  const countrySel = $('currCountry');
+  const country = countrySel ? countrySel.value : '';
+  const sourceList = stage === 'university'
+    ? [...EgyptCurricula.WORLD_SOURCES.filter((x) => !country || x.country === country || x.country === EgyptCurricula.WORLD_ALL)
+        .map((x) => ({ name: `${x.country} — ${x.name}`, url: x.url })),
+       ...EgyptCurricula.SOURCES.filter((x) => x.scope === 'university')
+        .map((x) => ({ name: `EG — ${x.name}`, url: x.url }))]
+    : EgyptCurricula.SOURCES.filter((x) => x.scope === 'school');
+  for (const src of sourceList) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'source-chip'; b.textContent = '🔗 ' + src.name;
+    b.title = src.url;
+    b.addEventListener('click', () => { openBrowserTab(src.url); setWorkPanelOpen(true); });
+    srcBox.appendChild(b);
+  }
+  const box = $('currResults'); box.innerHTML = '';
+  const shown = rows.slice(0, 120);
+  for (const r of shown) {
+    const div = document.createElement('div');
+    div.className = 'curr-row'; div.dir = 'auto';
+    div.textContent = r.kind === 'university'
+      ? `🎓 ${r.specialty} — ${r.group}` + (r.detail ? `\n${r.detail.join(', ')}` : '')
+      : `📖 ${r.gradeLabel} — ${r.subject}`;
+    div.style.whiteSpace = 'pre-line';
+    box.appendChild(div);
+  }
+  if (rows.length > shown.length) {
+    const more = document.createElement('p');
+    more.className = 'hint'; more.textContent = `… ${rows.length - shown.length}+`;
+    box.appendChild(more);
+  }
+}
+function openCurriculumBrowser() { return showWorkPanel('curriculum'); }
+
 function normalizeBrowserUrl(input) {
   const raw = String(input || '').trim();
   if (!raw) return '';
@@ -4116,6 +4227,108 @@ async function handleSend(userText, regenCtx = null) {
     sending = false; syncChatControls();
     return;
   }
+  if (!image && !videos.length && MathPhysics && MathPhysics.isMathPhysicsProblem(text)) {
+    let sol = null; try { sol = MathPhysics.solveDeterministic(text); } catch (_) { sol = null; }
+    if (sol) {
+      const reply = MathPhysics.formatSolution(sol);
+      await revealText(bubble, reply); finalizeAssistant(bubble, reply);
+      sending = false; syncChatControls(); return;
+    }
+  }
+  if (!image && !videos.length && MathPhysics && MathPhysics.isStuck(text)) {
+    try { await handleDeepResearch(text, bubble, agent); }
+    finally { removeWorkingOverlay(); sending = false; syncChatControls(); }
+    return;
+  }
+  if (!image && !videos.length && DatabaseCv && DatabaseCv.isCvIntent(text) && text.length > 300) {
+    const parts = DatabaseCv.splitCvJob(text);
+    const reply = DatabaseCv.formatScore(DatabaseCv.scoreCv(parts.cv, parts.job));
+    await revealText(bubble, reply); finalizeAssistant(bubble, reply);
+    sending = false; syncChatControls(); return;
+  }
+  if (!image && !videos.length && Islamic) {
+    const verseRef = Islamic.wantsTafsir(text) ? null : Islamic.parseVerseRef(text);
+    if (verseRef) {
+      try {
+        const verse = await Islamic.fetchVerse(verseRef, (u, o) => fetch(u, o));
+        const reply = Islamic.formatVerse(verse);
+        await revealText(bubble, reply); finalizeAssistant(bubble, reply);
+      } catch (_) {
+        const reply = Islamic.formatUnavailable(verseRef);
+        await revealText(bubble, reply); finalizeAssistant(bubble, reply);
+      }
+      sending = false; syncChatControls(); return;
+    }
+  }
+  if (!image && !videos.length && DatabaseCv) {
+    const dbIntent = DatabaseCv.parseDbIntent(text);
+    if (dbIntent) {
+      const store = DatabaseCv.createStore(localStorage);
+      let reply;
+      if (dbIntent.action === 'list') {
+        const names = store.listDatabases();
+        reply = DatabaseCv.formatDbReply('list', names);
+      } else if (dbIntent.action === 'create') {
+        const name = DatabaseCv.parseDbName(text);
+        store.createDatabase(name); store.createTable(name, 'items', ['id', 'name', 'value']);
+        reply = DatabaseCv.formatDbReply('create', null, name);
+      } else if (dbIntent.action === 'export') {
+        const names = store.listDatabases();
+        reply = !names.length ? DatabaseCv.formatDbReply('export-empty')
+          : dbIntent.format === 'json' ? store.exportJson(names[0])
+          : dbIntent.format === 'csv' ? store.exportCsv(names[0], dbIntent.table || 'items')
+          : store.exportSql(names[0]);
+      } else if (dbIntent.action === 'insert' || dbIntent.action === 'select'
+        || dbIntent.action === 'delete' || dbIntent.action === 'update') {
+        reply = DatabaseCv.runDbAction(store, dbIntent, text);
+      } else {
+        reply = DatabaseCv.formatDbReply('help');
+      }
+      await revealText(bubble, reply); finalizeAssistant(bubble, reply);
+      sending = false; syncChatControls(); return;
+    }
+  }
+  if (!image && !videos.length && Accountant && Accountant.isAccountantIntent(text) && !Accountant.wantsExplain(text)) {
+    const accAction = Accountant.parseAccountantAction(text);
+    if (accAction && accAction.action === 'invoice') {
+      const reply = Accountant.formatInvoice(Accountant.invoice(accAction.items));
+      await revealText(bubble, reply); finalizeAssistant(bubble, reply);
+      sending = false; syncChatControls(); return;
+    }
+    if (accAction && accAction.action === 'entry') {
+      const ledger0 = Accountant.createLedger(localStorage);
+      ledger0.addEntry({ account: accAction.account,
+        debit: accAction.side === 'debit' ? accAction.amount : 0,
+        credit: accAction.side === 'credit' ? accAction.amount : 0 });
+      const tb0 = ledger0.trialBalance();
+      const reply = Accountant.formatLedger(tb0, ledger0.profitLoss());
+      await revealText(bubble, reply); finalizeAssistant(bubble, reply);
+      sending = false; syncChatControls(); return;
+    }
+    const sheet = Accountant.analyzeSheet(text);
+    if (sheet && sheet.columns.length && text.includes('\n')) {
+      const reply = Accountant.formatSheet(sheet);
+      await revealText(bubble, reply); finalizeAssistant(bubble, reply);
+      sending = false; syncChatControls(); return;
+    }
+    if (!Accountant.wantsLedger(text)) { /* generic accountant request -> brain persona */ }
+    else {
+    const ledger = Accountant.createLedger(localStorage);
+    const tb = ledger.trialBalance(); const pl = ledger.profitLoss();
+    const reply = Accountant.formatLedger ? Accountant.formatLedger(tb, pl) : '';
+    if (reply) {
+      await revealText(bubble, reply); finalizeAssistant(bubble, reply);
+      sending = false; syncChatControls(); return;
+    }
+    }
+  }
+  const currReq = !image && !videos.length && EgyptCurricula ? EgyptCurricula.parseRequest(text) : null;
+  if (currReq) {
+    if (currReq.openBrowser) openCurriculumBrowser();
+    const reply = EgyptCurricula.formatAnswer(currReq);
+    await revealText(bubble, reply); finalizeAssistant(bubble, reply);
+    sending = false; syncChatControls(); return;
+  }
   const drugIntent = !image && !videos.length ? Encyclopedia.parseDrugIntent(text) : null;
   if (drugIntent) {
     try { await handleDrugInfo(drugIntent, bubble, agent); }
@@ -4140,6 +4353,17 @@ async function handleSend(userText, regenCtx = null) {
     text += '\n[Curriculum context: country=' + (curr.country || '?')
       + ', level=' + (curr.level || '?') + ']';
   }
+  const scheduled = !image && !videos.length ? AgentOS.parseScheduledTask(text, Date.now()) : null;
+  if (scheduled) { const list=loadTasks(); list.push({id:Date.now().toString(36),...scheduled}); saveTasks(list); renderTasks(); const reply=rt('taskSaved',{recurrence:scheduled.recurrence,title:scheduled.title}); await revealText(bubble,reply); finalizeAssistant(bubble,reply); sending=false; syncChatControls(); return; }
+  if (!image && !videos.length && DeviceHealth.isHealthRequest(text)) {
+    let reply;
+    try { reply = await deviceHealthReply(); }
+    catch (e) { reply = rt('healthFailed', { reason: String(e.message || e) }); }
+    await revealText(bubble, reply); finalizeAssistant(bubble, reply);
+    sending = false; syncChatControls(); return;
+  }
+  const deviceIntent = !image && !videos.length ? AgentOS.parseDeviceIntent(text) : null;
+  if (deviceIntent) { let reply; try { const r=await desktop.deviceAction(deviceIntent); reply=r&&r.ok?rt('deviceDone',{action:deviceIntent.type+(r.moved!==undefined?` (${r.moved})`:'')}):(r&&r.error==='cancelled'?rt('deviceCancelled'):rt('deviceFailed',{reason:(r&&r.error)||'unknown'})); } catch(e){ reply=rt('deviceFailed',{reason:String(e.message||e)}); } await revealText(bubble,reply); finalizeAssistant(bubble,reply); sending=false; syncChatControls(); return; }
   const reminderParsed = Reminders.parseReminder(text, new Date());
   if (reminderParsed && !image && !videos.length) {
     const list = loadReminders();
@@ -5537,6 +5761,7 @@ function toggleSettingsPanel() {
   draftBrains = JSON.parse(JSON.stringify(s.brains));
   renderBrains();
   syncMicSettings();
+  syncHealthToggle();
   const nowHidden = $('settings').classList.toggle('hidden');
   document.body.classList.toggle('settings-open', !nowHidden);
   if (!nowHidden) {
@@ -6006,6 +6231,24 @@ $('clearMemories').addEventListener('click', async () => {
   persistLibrary();
 });
 $('exportIcsBtn').addEventListener('click', () => downloadBlob(new Blob([Reminders.toICS(loadReminders())], { type: 'text/calendar' }), 'text/calendar', 'nemo-reminders'));
+const healthToggleEl = $('deviceHealthToggle');
+if (healthToggleEl) healthToggleEl.addEventListener('change', async () => {
+  if (!window.desktop || !desktop.deviceHealthPermission) { healthToggleEl.checked = false; return; }
+  if (healthToggleEl.checked) {
+    const ok = await nemoConfirm(t('healthPermissionPrompt'),
+      { yesLabel: t('healthAllow'), danger: false });
+    if (!ok) { healthToggleEl.checked = false; return; }
+    await desktop.deviceHealthPermission({ granted: true });
+  } else {
+    await desktop.deviceHealthPermission({ granted: false });
+  }
+  syncHealthToggle();
+});
+syncHealthToggle();
+let lastReleaseUrl='';
+$('checkUpdateBtn').addEventListener('click', async () => { const st=$('updateStatus'); st.textContent=t('updateChecking'); try{ const r=await desktop.checkUpdate(); if(!r.ok) st.textContent=t('updateFailed',{reason:r.error||'unknown'}); else if(r.noRelease) st.textContent=t('updateNoRelease'); else if(r.updateAvailable){st.textContent=t('updateAvailable',{version:r.latest}); lastReleaseUrl=r.url; $('openReleaseBtn').classList.remove('hidden');} else st.textContent=t('updateLatest',{version:r.current}); }catch(e){st.textContent=t('updateFailed',{reason:String(e.message||e)});} });
+$('openReleaseBtn').addEventListener('click',()=>{if(lastReleaseUrl)desktop.openExternal(lastReleaseUrl);});
+$('syncExportBtn').addEventListener('click',()=>{const data=AgentOS.syncBundle({chats:chatState.chats,memories,prompts:promptLibrary,reminders:loadReminders(),tasks:loadTasks(),settings:loadSettings()});downloadBlob(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),'application/json','nemo-sync');});
 $('exportBtn').addEventListener('click', () => {
   const data = Library.buildExport({
     chats: chatState.chats, memories, prompts: promptLibrary, settings: loadSettings(),
@@ -6064,7 +6307,7 @@ $('importInput').addEventListener('change', async (e) => {
     saveSettings(s);
     syncModeSelect(); syncMicSettings(); applyAppLanguage(s.appLanguage);
   }
-  persistChats(); persistLibrary(); renderActiveChat();
+  if(Array.isArray(data.tasks)){const m=Library.mergeRecords(loadTasks(),data.tasks);saveTasks(m.list);renderTasks();} if(Array.isArray(data.reminders)){const m=Library.mergeRecords(loadReminders(),data.reminders);saveReminders(m.list);renderReminders();} persistChats(); persistLibrary(); renderActiveChat();
   renderMessage(t('importDone', { chats: chatsMerge.added + chatsMerge.updated, memories: memMerge.added + memMerge.updated, prompts: promptMerge.added + promptMerge.updated }), 'system');
 });
 /* ---- App UI language (v0.4.8) ----

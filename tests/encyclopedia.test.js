@@ -2,7 +2,7 @@
 const assert = require('assert');
 const E = require('../src/encyclopedia.js');
 let n = 0; const ok = (c, m) => { assert.ok(c, m); n += 1; };
-ok(E.DOMAINS.length === 8, '8 domains');
+ok(E.DOMAINS.length >= 24, '24+ domains all subjects');
 ok(E.detectCurriculum('منهج اولى ابتدائي مصر').country === 'Egypt', 'egypt');
 ok(E.detectCurriculum('منهج اولى ابتدائي مصر').level === '1st primary', 'level');
 ok(E.detectCurriculum('بكالوريا المغرب').country === 'Morocco', 'morocco');

@@ -1,0 +1,1 @@
+{"name": "Nemo AI", "short_name": "Nemo", "start_url": "./index.html", "display": "standalone", "background_color": "#111827", "theme_color": "#7c3aed", "icons": [{"src": "icon.png", "sizes": "512x512", "type": "image/png"}]}

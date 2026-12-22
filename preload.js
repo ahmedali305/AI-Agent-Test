@@ -2,6 +2,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('desktop', {
   deviceStatus: () => ipcRenderer.invoke('device-status'),
+  deviceHealth: () => ipcRenderer.invoke('device-health'),
+  deviceHealthPermission: (payload) => ipcRenderer.invoke('device-health-permission', payload),
   fetchGeneratedImage: (url) => ipcRenderer.invoke('fetch-generated-image', url),
   setCollapsed: (collapsed) => ipcRenderer.invoke('set-collapsed', collapsed),
   setWorkPanel: (open, dir) => ipcRenderer.invoke('set-work-panel', open, dir),
@@ -32,6 +34,9 @@ contextBridge.exposeInMainWorld('desktop', {
   codeLanguages: () => ipcRenderer.invoke('code-languages'),
   projectWrite: (payload) => ipcRenderer.invoke('project-write', payload),
   projectApproveRun: (payload) => ipcRenderer.invoke('project-approve-run', payload),
+  checkUpdate: () => ipcRenderer.invoke('check-update'),
+  deviceAction: (payload) => ipcRenderer.invoke('device-action', payload),
+  notify: (payload) => ipcRenderer.invoke('notify', payload),
   runShell: (payload) => ipcRenderer.invoke('run-shell', payload),
   /* v0.7.4 full terminal sessions */
   terminalShells: () => ipcRenderer.invoke('terminal-shells'),

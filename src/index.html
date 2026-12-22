@@ -145,6 +145,16 @@
               <option value="last" data-i18n="openLast">آخر محادثة</option>
             </select>
           </label>
+          <h3 class="settings-card-title"><span class="card-icon" aria-hidden="true">🩺</span><span data-i18n="healthTitle">حالة الجهاز</span></h3>
+          <p class="hint" data-i18n="healthHint"></p>
+          <label class="health-toggle-row"><span data-i18n="healthAllowToggle">اسمح لـNemo يفحص حالة الجهاز لما أطلب</span>
+            <input type="checkbox" id="deviceHealthToggle" />
+          </label>
+          <h3 class="settings-card-title"><span class="card-icon" aria-hidden="true">🔄</span><span data-i18n="updateTitle">التحديثات</span></h3>
+          <div class="export-row"><button type="button" id="checkUpdateBtn" class="secondary-btn" data-i18n="checkUpdate">افحص التحديثات</button><button type="button" id="openReleaseBtn" class="secondary-btn hidden" data-i18n="openRelease">افتح صفحة النسخة</button></div>
+          <p id="updateStatus" class="hint" dir="auto"></p>
+          <h3 class="settings-card-title"><span class="card-icon" aria-hidden="true">🗓️</span><span data-i18n="tasksTitle">المهام المجدولة</span></h3>
+          <p class="hint" data-i18n="tasksHint"></p><div id="tasksList" class="library-list"></div>
         </div>
 
         <div class="settings-card" data-settings-section="data">
@@ -166,6 +176,8 @@
             <h2 data-i18n="remindersTitle">التذكيرات</h2>
             <div id="remindersList" class="library-list"></div>
             <button type="button" id="exportIcsBtn" class="secondary-btn" data-i18n="reminderExportIcs">تصدير تقويم .ics</button>
+            <h2 data-i18n="syncTitle">مزامنة الويب والموبايل</h2><p class="hint" data-i18n="syncHint"></p>
+            <div class="export-row"><button type="button" id="syncExportBtn" class="secondary-btn" data-i18n="syncExport">⬇ حزمة مزامنة</button></div>
             <h2 data-i18n="exportTitle">تصدير / استيراد بياناتي</h2>
             <p class="hint" data-i18n-html="exportHint"></p>
             <div class="export-row">
@@ -258,6 +270,7 @@
           <span id="newTabMenu" class="attach-menu new-tab-menu hidden" role="menu">
             <button type="button" role="menuitem" data-new-tab="terminal"><span aria-hidden="true">💻</span><span data-i18n="newTerminal">تيرمنال جديد</span></button>
             <button type="button" role="menuitem" data-new-tab="preview"><span aria-hidden="true">🌐</span><span data-i18n="newBrowser">متصفح جديد</span></button>
+            <button type="button" role="menuitem" data-new-tab="curriculum"><span aria-hidden="true">📚</span><span data-i18n="currTitle">مناهج مصر والعالم</span></button>
           </span>
         </span>
         <button type="button" id="closeWorkPanel" class="work-tab work-close" aria-label="×">×</button>
@@ -323,6 +336,18 @@
         <canvas id="previewCanvas" class="hidden" width="620" height="440"></canvas>
         <pre id="previewText" class="hidden" dir="auto"></pre>
       </div>
+      <div id="curriculumPane" class="curriculum-pane hidden">
+        <div class="preview-bar"><span data-i18n="currTitle">مناهج مصر والعالم</span></div>
+        <div class="curriculum-controls">
+          <input id="currSearch" type="search" data-i18n-placeholder="currSearchPlaceholder" placeholder="ابحث: رياضيات، هندسة، حقوق…" />
+          <select id="currStage" aria-label="Stage"></select>
+          <select id="currGrade" aria-label="Grade"></select>
+          <select id="currCountry" aria-label="Country"></select>
+        </div>
+        <p class="hint" data-i18n="currHint"></p>
+        <div id="currSources" class="curr-sources"></div>
+        <div id="currResults" class="curr-results"></div>
+      </div>
       <div id="reviewPane" class="review-pane hidden">
         <div class="preview-bar"><span id="reviewTitle" dir="auto">🔍 Code Review</span></div>
         <div id="reviewBody" class="review-body"></div>
@@ -358,9 +383,16 @@
   <script src="code-review.js"></script>
   <script src="experts.js"></script>
   <script src="filemaker.js"></script>
+  <script src="math-physics.js"></script>
+  <script src="islamic.js"></script>
+  <script src="database-cv.js"></script>
+  <script src="accountant.js"></script>
   <script src="encyclopedia.js"></script>
   <script src="simulations.js"></script>
   <script src="projects.js"></script>
+  <script src="agent-os.js"></script>
+  <script src="device-health.js"></script>
+  <script src="egypt-curricula.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

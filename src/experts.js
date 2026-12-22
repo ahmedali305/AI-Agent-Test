@@ -101,6 +101,14 @@
     const expert = routeExpert(t);
     if (expert) helpers.push({ id: expert.id, task: 'Domain expert analysis' });
     if (/كود|code|برمج/i.test(t)) helpers.push({ id: 'code', task: 'Write and test code' });
+    if (/رياضيات|معادله|تفاضل|تكامل|math|equation|calculus/i.test(t)) {
+      helpers.push({ id: 'math', task: 'Find the solution method in trusted books/sources (OpenStax, Khan, MIT OCW), solve step-by-step' });
+      helpers.push({ id: 'code', task: 'Verify the result numeric/symbolic with runnable Python (sympy)' });
+    }
+    if (/فيزياء|ميكانيكا|physics|velocity|force|energy/i.test(t)) {
+      helpers.push({ id: 'physics', task: 'Find the method/formulas in trusted books/sources (OpenStax), check units/dimensions' });
+      helpers.push({ id: 'code', task: 'Verify numeric result and units with runnable Python' });
+    }
     if (/لخص|summary|summarize/i.test(t)) helpers.push({ id: 'summarize', task: 'Summarize findings' });
     for (const spec of SPECIALTIES) {
       if (t.toLowerCase().includes(spec) && !helpers.some((h) => h.id === spec)) {

@@ -4,6 +4,10 @@ const NemoSearch = require('./src/search.js');
 const LocalWhisper = require('./src/local-whisper.js');
 const Languages = require('./src/languages.js');
 const UniversalRunner = require('./src/universal-runner.js');
+const AgentOS = require('./src/agent-os.js');
+const DeviceHealth = require('./src/device-health.js');
+const { execFile } = require('child_process');
+const { Notification } = require('electron');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
@@ -203,6 +207,163 @@ ipcMain.handle('device-status', async () => {
     uptimeHours: +(os.uptime() / 3600).toFixed(1),
     disk,
   };
+});
+
+
+/* v0.9.1 device health — ON DEMAND ONLY (Ahmed): no permanent
+   dashboard, no background polling. Metrics are collected only
+   when he asks and only after he grants access; the grant is
+   stored by main (guests cannot reach it) and revocable in
+   Settings. Sensors the OS does not expose stay null — honest
+   "unavailable", never invented numbers. */
+function healthPermissionFile() { return path.join(app.getPath('userData'), 'device-health-permission.json'); }
+function healthGranted() {
+  try { return JSON.parse(fs.readFileSync(healthPermissionFile(), 'utf8')).granted === true; }
+  catch (_) { return false; }
+}
+ipcMain.handle('device-health-permission', (_e, payload = {}) => {
+  if (payload && typeof payload.granted === 'boolean') {
+    try { fs.writeFileSync(healthPermissionFile(), JSON.stringify({ granted: payload.granted, at: new Date().toISOString() })); } catch (_) {}
+  }
+  return { granted: healthGranted() };
+});
+function cpuSnapshot() {
+  return os.cpus().map((c) => ({ idle: c.times.idle, total: Object.values(c.times).reduce((a, b) => a + b, 0) }));
+}
+async function cpuUsagePct() {
+  const a = cpuSnapshot();
+  await new Promise((r) => setTimeout(r, 450));
+  const b = cpuSnapshot();
+  let idle = 0; let total = 0;
+  for (let i = 0; i < Math.min(a.length, b.length); i += 1) {
+    idle += b[i].idle - a[i].idle; total += b[i].total - a[i].total;
+  }
+  if (!total) return null;
+  return Math.round((1 - idle / total) * 100);
+}
+function runJson(cmd, args, timeoutMs) {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { timeout: timeoutMs || 8000, maxBuffer: 256 * 1024, windowsHide: true },
+      (err, stdout) => {
+        if (err || !stdout) return resolve(null);
+        try { resolve(JSON.parse(String(stdout).trim())); } catch (_) { resolve(null); }
+      });
+  });
+}
+async function windowsHealth() {
+  /* One PowerShell round-trip: battery (charge, status, design vs
+     full capacity = health) + thermal zones (tenths of Kelvin). */
+  const script = [
+    "$ErrorActionPreference='SilentlyContinue'",
+    "$b=Get-CimInstance Win32_Battery | Select-Object -First 1",
+    "$bd=Get-CimInstance -Namespace root\\wmi -ClassName BatteryStaticData | Select-Object -First 1",
+    "$bf=Get-CimInstance -Namespace root\\wmi -ClassName BatteryFullChargedCapacity | Select-Object -First 1",
+    "$t=Get-CimInstance -Namespace root\\wmi -ClassName MSAcpi_ThermalZoneTemperature",
+    "$temps=@($t | ForEach-Object { [math]::Round($_.CurrentTemperature/10 - 273.15,1) } | Where-Object { $_ -gt 0 -and $_ -lt 130 })",
+    "[pscustomobject]@{",
+    " batteryPresent=[bool]$b;",
+    " percent=if($b){[int]$b.EstimatedChargeRemaining}else{$null};",
+    " status=if($b){[int]$b.BatteryStatus}else{$null};",
+    " design=if($bd){[double]$bd.DesignedCapacity}else{$null};",
+    " full=if($bf){[double]$bf.FullChargedCapacity}else{$null};",
+    " temps=$temps",
+    "} | ConvertTo-Json -Compress",
+  ].join(';');
+  const d = await runJson('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], 9000);
+  if (!d) return { battery: null, temperatureC: null };
+  const temps = Array.isArray(d.temps) ? d.temps : (d.temps == null ? [] : [d.temps]);
+  return {
+    battery: {
+      present: !!d.batteryPresent,
+      percent: d.percent == null ? null : Math.min(100, Math.max(0, d.percent)),
+      /* Win32 BatteryStatus: 2=AC/charging-ish, 6-9 charging states. */
+      charging: [6, 7, 8, 9].includes(d.status), onAc: d.status === 2,
+      healthPct: d.design > 0 && d.full > 0 ? Math.min(100, Math.round((d.full / d.design) * 100)) : null,
+    },
+    temperatureC: temps.length ? Math.max(...temps.map(Number)) : null,
+  };
+}
+function linuxHealth() {
+  let battery = null; let temperatureC = null;
+  try {
+    const base = '/sys/class/power_supply';
+    for (const name of fs.readdirSync(base)) {
+      if (!/^BAT/i.test(name)) continue;
+      const read = (f) => { try { return fs.readFileSync(path.join(base, name, f), 'utf8').trim(); } catch (_) { return null; } };
+      const cap = read('capacity'); const status = read('status') || '';
+      const full = Number(read('charge_full') || read('energy_full'));
+      const design = Number(read('charge_full_design') || read('energy_full_design'));
+      battery = {
+        present: true,
+        percent: cap === null ? null : Math.min(100, Math.max(0, Number(cap))),
+        charging: /^(charging|full)$/i.test(status.trim()),
+        onAc: (() => { try { return fs.readdirSync(base).some((n) => /^AC/i.test(n)
+          && fs.readFileSync(path.join(base, n, 'online'), 'utf8').trim() === '1'); } catch (_) { return false; } })(),
+        healthPct: design > 0 && full > 0 ? Math.min(100, Math.round((full / design) * 100)) : null,
+      };
+      break;
+    }
+    if (!battery) battery = { present: false, percent: null, charging: false, healthPct: null };
+  } catch (_) { battery = null; }
+  try {
+    const base = '/sys/class/thermal';
+    const temps = [];
+    for (const name of fs.readdirSync(base)) {
+      if (!/^thermal_zone/.test(name)) continue;
+      try {
+        const v = Number(fs.readFileSync(path.join(base, name, 'temp'), 'utf8')) / 1000;
+        if (v > 0 && v < 130) temps.push(v);
+      } catch (_) {}
+    }
+    if (temps.length) temperatureC = Math.max(...temps);
+  } catch (_) {}
+  return { battery, temperatureC };
+}
+async function macHealth() {
+  const out = await new Promise((resolve) => {
+    execFile('pmset', ['-g', 'batt'], { timeout: 5000 }, (err, stdout) => resolve(err ? '' : String(stdout)));
+  });
+  const m = out.match(/(\d+)%/);
+  if (!m) return { battery: { present: false, percent: null, charging: false, healthPct: null }, temperatureC: null };
+  return {
+    battery: { present: true, percent: Number(m[1]), charging: /;\s*(charging|charged)\s*;/i.test(out), onAc: /AC Power/i.test(out), healthPct: null },
+    temperatureC: null, /* macOS exposes no CPU temp without extra tools */
+  };
+}
+ipcMain.handle('device-health', async () => {
+  if (!healthGranted()) return { ok: false, error: 'permission-required' };
+  const cpus = os.cpus();
+  const totalGB = +(os.totalmem() / 1e9).toFixed(1);
+  let freeGB = +(os.freemem() / 1e9).toFixed(1);
+  if (process.platform === 'linux') {
+    try {
+      const m = fs.readFileSync('/proc/meminfo', 'utf8').match(/MemAvailable:\s*(\d+)\s*kB/);
+      if (m) freeGB = +(Number(m[1]) * 1024 / 1e9).toFixed(1);
+    } catch (_) {}
+  }
+  let disk = null;
+  try {
+    const stats = await fs.promises.statfs(os.homedir());
+    disk = { totalGB: +(stats.blocks * stats.bsize / 1e9).toFixed(1), freeGB: +(stats.bavail * stats.bsize / 1e9).toFixed(1) };
+  } catch (_) {}
+  const [usagePct, extra] = await Promise.all([
+    cpuUsagePct(),
+    process.platform === 'win32' ? windowsHealth()
+      : process.platform === 'darwin' ? macHealth()
+        : Promise.resolve(linuxHealth()),
+  ]);
+  const metrics = {
+    platform: `${os.type()} ${os.release()} (${os.arch()})`,
+    hostname: os.hostname(),
+    cpu: { model: cpus[0] ? cpus[0].model.trim() : 'unknown', cores: cpus.length, usagePct },
+    ram: { totalGB, freeGB, usedPct: totalGB ? Math.round((1 - freeGB / totalGB) * 100) : null },
+    disk,
+    battery: extra.battery,
+    temperatureC: extra.temperatureC,
+    uptimeHours: +(os.uptime() / 3600).toFixed(1),
+    at: new Date().toISOString(),
+  };
+  return { ok: true, metrics, evaluation: DeviceHealth.evaluate(metrics) };
 });
 
 function clampPosition(x, y, size) {
@@ -924,6 +1085,48 @@ ipcMain.handle('save-image', async (_e, payload = {}) => {
   if (canceled || !filePath) return { ok: false, code: 'cancelled' };
   await fs.promises.writeFile(filePath, buffer);
   return { ok: true, filename: path.basename(filePath) };
+});
+
+/* v0.9.0 Agent OS: GitHub update check + approved device control. */
+ipcMain.handle('check-update', async () => {
+  try {
+    const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),8000);let res;res=await fetch('https://api.github.com/repos/ahmedali305/AI-Agent-Test/releases/latest',{signal:ctl.signal,headers:{'User-Agent':'Nemo-AI','Accept':'application/vnd.github+json'}});
+    if (res.status === 404) return { ok:true, current:app.getVersion(), latest:app.getVersion(), updateAvailable:false, noRelease:true };
+    if (!res.ok) return { ok:false, error:'GitHub '+res.status };
+    let rel;try{rel=await res.json();}finally{clearTimeout(timer);}if(rel.html_url&&!String(rel.html_url).startsWith('https://github.com/ahmedali305/AI-Agent-Test/'))rel.html_url='https://github.com/ahmedali305/AI-Agent-Test/releases';return AgentOS.updateFromRelease(app.getVersion(),rel);
+  } catch(e){ try{clearTimeout(timer);}catch(_){} return { ok:false, error:String(e.message||e) }; }
+});
+ipcMain.handle('notify', (_e,p={})=>{ try{ if(Notification.isSupported()) new Notification({title:String(p.title||'Nemo AI').slice(0,80),body:String(p.body||'').slice(0,240)}).show(); return {ok:true}; }catch(e){return{ok:false,error:String(e.message||e)};} });
+async function approveDevice(detail){
+  const c=await dialog.showMessageBox(win,{type:'question',buttons:['Approve','Cancel'],defaultId:1,cancelId:1,title:'Nemo Device Control',message:'Allow Nemo to do this on your device?',detail:String(detail).slice(0,1000)});
+  refocusWindow(); return c.response===0;
+}
+ipcMain.handle('device-action', async (_e,p={})=>{
+  const type=String(p.type||'');
+  const folders={downloads:app.getPath('downloads'),documents:app.getPath('documents'),desktop:app.getPath('desktop'),pictures:app.getPath('pictures'),home:app.getPath('home')};
+  if(type==='open-folder'||type==='open-path'){
+    const target=type==='open-folder'?folders[p.folder]:String(p.path||'').replace(/^~/,app.getPath('home'));
+    if(!target||!fs.existsSync(target))return{ok:false,error:'path-not-found'};
+    const exe=/\.(exe|msi|bat|cmd|ps1|sh|appimage|lnk|scr|hta|vbs|jar|url|com)$/i.test(target);if(!await approveDevice((exe?'WARNING executable file: ':'Open: ')+target))return{ok:false,error:'cancelled'};
+    const err=await shell.openPath(target); return err?{ok:false,error:err}:{ok:true,target};
+  }
+  if(type==='open-app'){
+    const cmds=process.platform==='win32'?{vscode:'code',chrome:'chrome',edge:'msedge',firefox:'firefox',notepad:'notepad',calculator:'calc',explorer:'explorer',terminal:'wt',word:'winword',excel:'excel'}:{vscode:'code',chrome:'google-chrome',edge:'microsoft-edge',firefox:'firefox',notepad:'gedit',calculator:'gnome-calculator',explorer:'xdg-open .',terminal:'gnome-terminal',word:'libreoffice --writer',excel:'libreoffice --calc'};
+    const cmd=cmds[p.app]; if(!cmd)return{ok:false,error:'unknown-app'};
+    if(!await approveDevice('Open app: '+p.app+' ('+cmd+')'))return{ok:false,error:'cancelled'};
+    const {exec}=require('child_process');
+    return new Promise(resolve=>{let done=false;const child=exec(cmd,{timeout:8000},err=>{if(!done){done=true;resolve(err?{ok:false,error:String(err.message).slice(0,300)}:{ok:true,app:p.app});}});child.on('error',e=>{if(!done){done=true;resolve({ok:false,error:String(e.message).slice(0,300)});}});setTimeout(()=>{if(!done&&child.exitCode===null){done=true;resolve({ok:true,app:p.app,launched:true});}},1500);});
+  }
+  if(type==='organize'){
+    const root=folders[p.folder];if(!root)return{ok:false,error:'unknown-folder'};
+    let entries=[]; try{entries=fs.readdirSync(root,{withFileTypes:true}).filter(e=>e.isFile());}catch(e){return{ok:false,error:String(e.message||e)};}
+    const plan=entries.slice(0,500).map(e=>({name:e.name,cat:AgentOS.organizeCategory(e.name)}));
+    if(!plan.length)return{ok:true,moved:0,root};
+    if(!await approveDevice('Organize '+plan.length+' files in '+root+' into Nemo Organized/<category>. Nothing is deleted. Examples:\n'+plan.slice(0,8).map(x=>x.name+' -> '+x.cat).join('\n')))return{ok:false,error:'cancelled'};
+    let moved=0;const movedList=[]; for(const item of plan){const destDir=path.join(root,'Nemo Organized',item.cat);fs.mkdirSync(destDir,{recursive:true});let dest=path.join(destDir,item.name);let i=1;while(fs.existsSync(dest)){const ext=path.extname(item.name);dest=path.join(destDir,path.basename(item.name,ext)+' ('+(i++)+')'+ext);}try{fs.renameSync(path.join(root,item.name),dest);moved++;movedList.push({from:item.name,to:dest});}catch(_){}}
+    try{fs.writeFileSync(path.join(root,'Nemo Organized','manifest.json'),JSON.stringify({at:new Date().toISOString(),moved:movedList,plan},null,2));}catch(_){}return{ok:true,moved,root};
+  }
+  return{ok:false,error:'unknown-action'};
 });
 
 app.whenReady().then(() => {

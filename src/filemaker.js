@@ -158,6 +158,8 @@
   function parseCreateFileIntent(text) {
     const t = String(text || '');
     if (/(ازاي|كيف|اشرح|how to|how do|explain)/i.test(t)) return null;
+    const cvFile = /(?:اعملي|اعمل|انشئ|أنشئ|اصنع|create|make|generate)(?:لي)?\s*(?:لي\s+|me\s+)?(?:a\s+)?(?:cv|resume|سيره ذاتيه|سيرة ذاتية)\s*\.?\s*(pdf|docx|word|وورد)?/i.exec(t);
+    if (cvFile) return { ext: /docx|word|وورد/i.test(cvFile[1] || '') ? 'docx' : 'pdf', topic: 'ATS CV: ' + t, name: 'cv' };
     const named = /(?:named|called|اسمه|باسم)\s+([\w\u0600-\u06ff-]+)\.([a-z0-9]{1,10})\b/i.exec(t);
     if (named && /(create|make|generate|اعمل|انشئ|اصنع)/i.test(t)) {
       return { ext: named[2].toLowerCase(), topic: t.replace(named[0], '').trim(), name: named[1] };
