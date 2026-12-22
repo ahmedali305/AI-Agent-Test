@@ -58,6 +58,61 @@ function panelBounds() {
   win.setResizable(true);
 }
 
+/* v0.7.4 real browser tabs: Electron <webview> guests instead of
+   iframes — YouTube/Google send X-Frame-Options/frame-ancestors, so
+   the old iframe rendered blank white (ERR_BLOCKED_BY_RESPONSE in
+   Ahmed's terminal). A webview is a real guest WebContents and is
+   not subject to framing headers. Present a real Chrome UA (no
+   Electron/Nemo tokens) so sites serve their normal pages. */
+function realChromeUA() {
+  const chrome = process.versions.chrome || '130.0.0.0';
+  const osPart = process.platform === 'win32'
+    ? 'Windows NT 10.0; Win64; x64'
+    : process.platform === 'darwin'
+      ? 'Macintosh; Intel Mac OS X 10_15_7'
+      : 'X11; Linux x86_64';
+  return `Mozilla/5.0 (${osPart}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome} Safari/537.36`;
+}
+function isBrowserUrl(url) {
+  try {
+    const u = new URL(String(url || ''));
+    return u.protocol === 'https:' || u.protocol === 'http:' || u.href === 'about:blank';
+  } catch (_) { return false; }
+}
+function installBrowserGuestHandlers() {
+  app.userAgentFallback = realChromeUA();
+  /* Behind an authenticated proxy (env https_proxy), Chromium asks
+     via 'login'; answer from the env so browser tabs just work. */
+  app.on('login', (event, _contents, _details, authInfo, callback) => {
+    if (!authInfo.isProxy) return;
+    try {
+      const proxy = new URL(process.env.https_proxy || process.env.HTTPS_PROXY || '');
+      if (proxy.username) {
+        event.preventDefault();
+        callback(decodeURIComponent(proxy.username), decodeURIComponent(proxy.password || ''));
+      }
+    } catch (_) {}
+  });
+  session.defaultSession.setUserAgent(realChromeUA());
+  app.on('web-contents-created', (_e, contents) => {
+    if (contents.getType() !== 'webview') return;
+    contents.setUserAgent(realChromeUA());
+    /* Links that would open a new window become a new Nemo tab. */
+    contents.setWindowOpenHandler(({ url }) => {
+      if (isBrowserUrl(url) && win && !win.isDestroyed()) {
+        win.webContents.send('browser-new-tab', url);
+      }
+      return { action: 'deny' };
+    });
+    contents.on('will-navigate', (event, url) => {
+      if (!isBrowserUrl(url)) event.preventDefault();
+    });
+    contents.on('will-redirect', (event, url) => {
+      if (!isBrowserUrl(url)) event.preventDefault();
+    });
+  });
+}
+
 function createWindow() {
   loadPanelSize();
   const { width } = screen.getPrimaryDisplay().workAreaSize;
@@ -85,7 +140,18 @@ function createWindow() {
          iframe renders blank grey in Electron. Canvas fallback in
          the renderer covers builds with no PDF plugin. */
       plugins: true,
+      /* v0.7.4: <webview> browser tabs (see realChromeUA above). */
+      webviewTag: true,
     },
+  });
+  /* Harden every guest: no preload, no Node, isolated + sandboxed,
+     http(s) only — a web page must never reach the app. */
+  win.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+    delete webPreferences.preload;
+    webPreferences.nodeIntegration = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+    if (!isBrowserUrl(params.src)) event.preventDefault();
   });
   panelBounds();
   win.on('resize', () => {
@@ -242,7 +308,7 @@ ipcMain.handle('fetch-generated-image', async (_e, url) => {
   } catch (err) { return { ok: false, error: String(err.message || err) }; }
 });
 ipcMain.handle('open-external', async (_e, url) => {
-  if (NemoSearch.isHttps(url)) await shell.openExternal(url);
+  if (isBrowserUrl(url) && url !== 'about:blank') await shell.openExternal(url);
 });
 
 /* Microphone permission (v0.4.4): grant ONLY media/audio capture to
@@ -529,24 +595,41 @@ ipcMain.handle('run-code', async (_e, payload = {}) => {
     if (choice.response !== 0) return { ok: false, error: 'cancelled by user' };
     const { spawn } = require('child_process');
     const os = require('os');
-    for (const bin of ['python3', 'python']) {
+    /* Real installs only: WindowsApps python.exe is a Store stub
+       that prints "Python was not found" — skip it (Ahmed live). */
+    const candidates = process.platform === 'win32'
+      ? [{ bin: 'py', args: ['-3'] },
+        ...['312', '311', '310', '313'].flatMap((v) => [
+          { bin: path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Python', 'Python' + v, 'python.exe'), args: [] },
+          { bin: 'C:\\Python' + v + '\\python.exe', args: [] },
+        ]),
+        { bin: 'python', args: [] }, { bin: 'python3', args: [] }]
+      : [{ bin: 'python3', args: [] }, { bin: 'python', args: [] }];
+    for (const cand of candidates) {
+      if (cand.bin.includes('\\') && !fs.existsSync(cand.bin)) continue;
       const result = await new Promise((resolve) => {
         let out = ''; let err = '';
-        const child = spawn(bin, ['-I', '-c', code], {
+        const child = spawn(cand.bin, [...cand.args, '-I', '-c', code], {
           cwd: os.tmpdir(), timeout: 5000,
-          env: { PATH: process.env.PATH || '', PYTHONDONTWRITEBYTECODE: '1' },
+          env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
         });
         child.stdout.on('data', (d) => { out += d; });
         child.stderr.on('data', (d) => { err += d; });
         child.on('error', () => resolve(null));
-        child.on('close', (exitCode) => resolve({
-          ok: exitCode === 0, output: out.slice(0, 8000),
-          error: exitCode === 0 ? undefined : err.slice(0, 1000) || ('exit ' + exitCode),
-        }));
+        child.on('close', (exitCode) => {
+          const combined = out + err;
+          if (/Python was not found|run without arguments to install/i.test(combined)) {
+            return resolve(null); // WindowsApps stub — try next
+          }
+          resolve({
+            ok: exitCode === 0, output: out.slice(0, 8000),
+            error: exitCode === 0 ? undefined : err.slice(0, 1000) || ('exit ' + exitCode),
+          });
+        });
       });
       if (result) return result;
     }
-    return { ok: false, error: 'Python not found on this device' };
+    return { ok: false, error: 'Python is not installed (Windows Store stub only). Install it from python.org (tick "Add python.exe to PATH") or run: winget install Python.Python.3.12 — then restart Nemo.' };
   }
   return { ok: false, error: 'unsupported language' };
 });
@@ -554,6 +637,212 @@ ipcMain.handle('run-code', async (_e, payload = {}) => {
 
 /* Shell commands leave the sandbox: explicit user approval dialog
    every time, timeout, output capped. */
+/* Full terminal (v0.7.4): real persistent shells like CMD/PowerShell.
+   Pipe-based sessions (no native PTY dependency): stdin/stdout/stderr
+   streamed to the renderer, ANSI passed through for color rendering,
+   cwd tracked via a marker line after each command, Ctrl+C interrupts,
+   resize sets COLUMNS/LINES (+ stty on POSIX). Destructive commands
+   require an explicit approval dialog in main — normal commands run
+   immediately like a real terminal. */
+const terminalSessions = new Map(); // sessionId -> {child, shell, cwd, cols, rows}
+const DESTRUCTIVE_RE = /(^|[\s;&|])(rm\s+(-[a-z]*[rf][a-z]*\s+|--recursive\b|--force\b)|del\s+\/[sq]|erase\s+\/[sq]|rd\s+\/s|rmdir\s+\/s|format\s+[a-z]:|diskpart|mkfs|dd\s+.*of=\/dev\/|shutdown|restart-computer|stop-computer|remove-item\b|clear-disk|initialize-disk|reg\s+delete|bcdedit|vssadmin\s+delete|git\s+push\s+.*--force|git\s+clean\s+-[a-z]*f|chmod\s+-r\s+777\s+\/|chown\s+-r\b.*\s+\/|:?>+\s*\/dev\/(sd|nvme|hd))/i;
+function isDestructiveCommand(command) { return DESTRUCTIVE_RE.test(String(command || '')); }
+function shellCandidates() {
+  const win = process.platform === 'win32';
+  const list = [];
+  const exists = (p) => { try { return fs.existsSync(p); } catch (_) { return false; } };
+  if (win) {
+    const sys = process.env.SystemRoot || 'C:\\Windows';
+    /* UTF-8 console + prompt-function cwd marker (v0.7.4 review):
+       appending a marker command to every typed line broke
+       multiline input and Arabic output was mojibake on Windows. */
+    const psInit = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; "
+      + "function prompt { Write-Host ('__NEMO_CWD__' + (Get-Location).Path); 'PS ' + (Get-Location).Path + '> ' }";
+    list.push({ id: 'powershell', label: 'PowerShell', bin: path.join(sys, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), args: ['-NoLogo', '-NoProfile', '-NoExit', '-Command', psInit] });
+    list.push({ id: 'pwsh', label: 'PowerShell 7', bin: 'pwsh.exe', args: ['-NoLogo', '-NoProfile', '-NoExit', '-Command', psInit], probe: true });
+    list.push({ id: 'cmd', label: 'CMD', bin: path.join(sys, 'System32', 'cmd.exe'), args: ['/K', 'chcp 65001>nul'],
+      env: { PROMPT: '__NEMO_CWD__$P$_$P$G' } });
+    for (const p of ['C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files (x86)\\Git\\bin\\bash.exe',
+      path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Git', 'bin', 'bash.exe')]) {
+      if (exists(p)) { list.push({ id: 'gitbash', label: 'Git Bash', bin: p, args: ['--login', '-i'] }); break; }
+    }
+    if (exists(path.join(sys, 'System32', 'wsl.exe'))) {
+      list.push({ id: 'wsl', label: 'WSL', bin: path.join(sys, 'System32', 'wsl.exe'), args: ['-e', 'bash', '-i'] });
+    }
+  } else {
+    /* Interactive (-i) so multiline constructs, prompts and
+       Ctrl+C behave like a real terminal (v0.7.4 review: plain
+       pipe bash died on `for` loops and on SIGINT). */
+    for (const [id, label, bin] of [['bash', 'Bash', '/bin/bash'], ['zsh', 'Zsh', '/bin/zsh'], ['sh', 'Shell', '/bin/sh']]) {
+      if (exists(bin)) list.push({ id, label, bin, args: id === 'zsh' ? ['-f', '-i'] : ['-i'] });
+    }
+    list.push({ id: 'pwsh', label: 'PowerShell 7', bin: 'pwsh', args: ['-NoLogo', '-NoProfile', '-NoExit', '-Command',
+      "function prompt { Write-Host ('__NEMO_CWD__' + (Get-Location).Path); 'PS ' + (Get-Location).Path + '> ' }"], probe: true });
+  }
+  return list;
+}
+function probeShell(spec) {
+  if (!spec.probe) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const { spawn } = require('child_process');
+    try {
+      const c = spawn(spec.bin, ['--version'], { stdio: 'ignore', timeout: 3000 });
+      c.on('error', () => resolve(false));
+      c.on('close', (code) => resolve(code === 0));
+    } catch (_) { resolve(false); }
+  });
+}
+ipcMain.handle('terminal-shells', async () => {
+  const out = [];
+  for (const spec of shellCandidates()) {
+    if (await probeShell(spec)) out.push({ id: spec.id, label: spec.label });
+  }
+  return out;
+});
+function sendTerminalData(sessionId, data, kind) {
+  if (win && !win.isDestroyed()) win.webContents.send('terminal-data', { sessionId, data, kind });
+}
+ipcMain.handle('terminal-start', async (_e, payload = {}) => {
+  const sessionId = String(payload.sessionId || 'default');
+  const spec = shellCandidates().find((s) => s.id === payload.shell)
+    || shellCandidates()[0];
+  if (!spec) return { ok: false, error: 'no shell found' };
+  const old = terminalSessions.get(sessionId);
+  if (old) { try { old.child.kill(); } catch (_) {} terminalSessions.delete(sessionId); }
+  const cwd = payload.cwd && fs.existsSync(payload.cwd) ? payload.cwd : os.homedir();
+  const { spawn } = require('child_process');
+  const child = spawn(spec.bin, spec.args, {
+    cwd,
+    /* Own process group on POSIX so Ctrl+C signals the foreground
+       job + shell together; an interactive shell survives it. */
+    detached: process.platform !== 'win32',
+    env: { ...process.env, ...(spec.env || {}), TERM: 'xterm-256color', COLORTERM: 'truecolor',
+      COLUMNS: String(payload.cols || 100), LINES: String(payload.rows || 30),
+      FORCE_COLOR: '1', CLICOLOR_FORCE: '1',
+      /* cwd via prompt hooks, never by appending to typed lines. */
+      PROMPT_COMMAND: 'echo "__NEMO_CWD__$PWD"',
+      PS1: '\\w $ ' },
+    windowsHide: true,
+  });
+  const session = { child, shell: spec.id, cwd, cols: payload.cols || 100, rows: payload.rows || 30 };
+  terminalSessions.set(sessionId, session);
+  child.stdout.on('data', (d) => sendTerminalData(sessionId, d.toString(), 'out'));
+  child.stderr.on('data', (d) => sendTerminalData(sessionId, d.toString(), 'err'));
+  child.on('error', (err) => sendTerminalData(sessionId, `\r\n[shell error: ${err.message}]\r\n`, 'err'));
+  child.on('close', (code) => {
+    if (terminalSessions.get(sessionId) === session) terminalSessions.delete(sessionId);
+    sendTerminalData(sessionId, `\r\n[process exited ${code == null ? '' : code}]\r\n`, 'exit');
+  });
+  return { ok: true, shell: spec.id, label: spec.label, cwd };
+});
+ipcMain.handle('terminal-input', async (_e, payload = {}) => {
+  const session = terminalSessions.get(String(payload.sessionId || 'default'));
+  if (!session) return { ok: false, error: 'no session' };
+  const line = String(payload.line == null ? '' : payload.line);
+  if (isDestructiveCommand(line)) {
+    const choice = await dialog.showMessageBox(win, {
+      type: 'warning', buttons: ['Run', 'Cancel'], defaultId: 1, cancelId: 1,
+      title: 'Nemo Terminal', message: 'This command can delete or damage files. Run it?',
+      detail: line.slice(0, 1000),
+    });
+    if (choice.response !== 0) {
+      sendTerminalData(String(payload.sessionId), '\r\n[cancelled — destructive command not run]\r\n', 'err');
+      return { ok: false, error: 'cancelled by user', destructive: true };
+    }
+  }
+  try {
+    session.child.stdin.write(line + '\r\n');
+    return { ok: true };
+  } catch (err) { return { ok: false, error: String(err.message || err) }; }
+});
+ipcMain.handle('terminal-interrupt', async (_e, payload = {}) => {
+  const sessionId = String(payload.sessionId || 'default');
+  const session = terminalSessions.get(sessionId);
+  if (!session) return { ok: false };
+  if (process.platform !== 'win32') {
+    /* Signal the whole foreground group; interactive shell lives. */
+    try { process.kill(-session.child.pid, 'SIGINT'); }
+    catch (_) { try { session.child.kill('SIGINT'); } catch (_) {} }
+    return { ok: true };
+  }
+  /* Windows pipes have no console Ctrl+C: tree-kill the session
+     (foreground job included, so no orphan dev server) and respawn
+     the same shell in the same cwd — the tab keeps working. */
+  const { shell, cols, rows } = session;
+  const cwd = (payload.cwd && fs.existsSync(payload.cwd)) ? payload.cwd : session.cwd;
+  terminalSessions.delete(sessionId);
+  try {
+    const { execFile } = require('child_process');
+    await new Promise((r) => execFile('taskkill', ['/PID', String(session.child.pid), '/T', '/F'],
+      () => r()));
+  } catch (_) { try { session.child.kill(); } catch (_) {} }
+  sendTerminalData(sessionId, '\r\n^C [interrupted — shell restarted]\r\n', 'err');
+  const spec = shellCandidates().find((s) => s.id === shell);
+  if (spec) {
+    const { spawn } = require('child_process');
+    const child = spawn(spec.bin, spec.args, {
+      cwd: cwd && fs.existsSync(cwd) ? cwd : os.homedir(),
+      env: { ...process.env, ...(spec.env || {}), TERM: 'xterm-256color',
+        COLUMNS: String(cols || 100), LINES: String(rows || 30), FORCE_COLOR: '1' },
+      windowsHide: true,
+    });
+    const next = { child, shell, cwd, cols, rows };
+    terminalSessions.set(sessionId, next);
+    child.stdout.on('data', (d) => sendTerminalData(sessionId, d.toString(), 'out'));
+    child.stderr.on('data', (d) => sendTerminalData(sessionId, d.toString(), 'err'));
+    child.on('close', (code) => {
+      if (terminalSessions.get(sessionId) === next) terminalSessions.delete(sessionId);
+      sendTerminalData(sessionId, `\r\n[process exited ${code == null ? '' : code}]\r\n`, 'exit');
+    });
+  }
+  return { ok: true, restarted: true };
+});
+ipcMain.handle('terminal-resize', (_e, payload = {}) => {
+  const session = terminalSessions.get(String(payload.sessionId || 'default'));
+  if (!session) return { ok: false };
+  session.cols = payload.cols || session.cols;
+  session.rows = payload.rows || session.rows;
+  /* Never inject a stty line into stdin — it lands inside whatever
+     program is running. SIGWINCH lets the shell re-read COLUMNS. */
+  if (process.platform !== 'win32' && session.child.pid) {
+    try { process.kill(-session.child.pid, 'SIGWINCH'); } catch (_) {}
+  }
+  return { ok: true, cols: session.cols, rows: session.rows };
+});
+ipcMain.handle('terminal-kill', (_e, payload = {}) => {
+  const sessionId = String(payload.sessionId || 'default');
+  const session = terminalSessions.get(sessionId);
+  if (session) { try { session.child.kill(); } catch (_) {} terminalSessions.delete(sessionId); }
+  return { ok: true };
+});
+/* Project builder (v0.7.4): scaffold files into a workspace folder
+   under userData/nemo-projects/<name>, path-traversal safe. Running
+   install/dev commands requires explicit approval. */
+ipcMain.handle('project-write', async (_e, payload = {}) => {
+  const name = String(payload.name || 'nemo-project').replace(/[^a-zA-Z0-9-_]+/g, '-').slice(0, 60) || 'nemo-project';
+  const root = path.join(app.getPath('userData'), 'nemo-projects', name);
+  const files = Array.isArray(payload.files) ? payload.files.slice(0, 40) : [];
+  if (!files.length) return { ok: false, error: 'no files' };
+  try {
+    for (const f of files) {
+      const rel = String(f.path || '').replace(/\\/g, '/');
+      if (!rel || rel.startsWith('/') || rel.includes('..')) return { ok: false, error: 'bad path: ' + rel };
+      const dest = path.join(root, rel);
+      if (!dest.startsWith(root + path.sep)) return { ok: false, error: 'path escapes project' };
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, String(f.content || '').slice(0, 200000));
+    }
+    return { ok: true, dir: root, files: files.map((f) => f.path) };
+  } catch (err) { return { ok: false, error: String(err.message || err) }; }
+});
+ipcMain.handle('project-approve-run', async (_e, payload = {}) => {
+  const choice = await dialog.showMessageBox(win, {
+    type: 'question', buttons: ['Run', 'Cancel'], defaultId: 0, cancelId: 1,
+    title: 'Nemo Project', message: 'Install/run this project?',
+    detail: String(payload.command || '') + '\n' + String(payload.dir || ''),
+  });
+  return { ok: choice.response === 0 };
+});
 ipcMain.handle('run-shell', async (_e, payload = {}) => {
   const command = String(payload.command || '').slice(0, 2000);
   if (!command.trim()) return { ok: false, error: 'empty command' };
@@ -597,6 +886,7 @@ ipcMain.handle('save-image', async (_e, payload = {}) => {
 
 app.whenReady().then(() => {
   installPermissionHandlers();
+  installBrowserGuestHandlers();
   createWindow();
 });
 app.on('window-all-closed', () => app.quit());

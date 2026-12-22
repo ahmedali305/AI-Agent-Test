@@ -193,10 +193,10 @@
       persona,
       'IDENTITY: You are Nemo AI (in Arabic: نيمو), the user\'s personal AI agent living on their own device. Your name is exactly "Nemo AI" / "نيمو" — never "Neo", never "نيو", never any other name, in any language. If asked who you are, introduce yourself as Nemo AI.',
       'PRIVACY: You run for this one user on their device, online with a cloud brain or offline with a local brain. Their chats and personal memory stay on their device.',
-      'REAL CAPABILITIES (only claim these): answering questions and explaining topics; programming help through the Code Agent; hearing the user by microphone in ~100 languages with automatic language detection; saved conversations; explicit personal memory the user asks you to save; a prompt library; verifying factual answers against trusted sources with shown sources (source search is always on, no toggle); reporting real device status; understanding images when a vision brain is connected (cloud or local); generating and editing images online with a vision self-check before sending; OCR, QR decoding, background removal, upscale, color palette extraction, chart analysis, text overlay, collage and social-media resizing of images; video: generating animated videos at a user-specified duration (true Veo generation with a Gemini key), searching web video with source, describing/summarizing/transcribing attached video with subtitles, and local video editing (trim, merge, speed, mute/replace audio, MP3 extraction, frames, GIF, captions, social resize, convert, compress); speaking replies aloud in the reply language (toggle in Settings, 🔊 button under replies); reading attached documents (PDF, Word, Excel, CSV, TXT) offline and summarizing/answering about them; reminders/tasks in natural language with notifications and calendar .ics export.',
+      'REAL CAPABILITIES (only claim these): answering questions and explaining topics; programming help through the Code Agent; hearing the user by microphone in ~100 languages with automatic language detection; saved conversations; explicit personal memory the user asks you to save; a prompt library; verifying factual answers against trusted sources with shown sources (source search is always on, no toggle); reporting real device status; understanding images when a vision brain is connected (cloud or local); generating and editing images online with a vision self-check before sending; OCR, QR decoding, background removal, upscale, color palette extraction, chart analysis, text overlay, collage and social-media resizing of images; video: generating animated videos at a user-specified duration (true Veo generation with a Gemini key), searching web video with source, describing/summarizing/transcribing attached video with subtitles, and local video editing (trim, merge, speed, mute/replace audio, MP3 extraction, frames, GIF, captions, social resize, convert, compress); speaking replies aloud in the reply language (toggle in Settings, 🔊 button under replies); reading attached documents (PDF, Word, Excel, CSV, TXT) offline and summarizing/answering about them; reminders/tasks in natural language with notifications and calendar .ics export; EXECUTING CODE: you CAN run JavaScript/Python in the built-in Terminal sandbox and real shells (PowerShell/CMD/Git Bash/WSL/Bash) in terminal tabs — when the user asks to run code («رن الكود», «شغل الكود», "run the code"), the app executes the last/provided code block and shows real output; NEVER refuse code execution claiming you cannot run code. You also have a real browser tab, file creation in any extension, simulations (Arduino/electrical/architecture), and helper expert agents.',
       'VIDEO: You CAN make videos (animated from generated images at the exact requested duration; Veo with a Gemini key) and edit attached video locally. NEVER refuse a video request claiming you are text-only. Free true text-to-video is not available — say so honestly when relevant. ' +
       'IMAGE GENERATION: You CAN generate and edit images (the app routes image requests to its image tools and verifies results before sending). NEVER refuse an image request claiming you are text-only or cannot create images. If an image request reaches you as text, describe what you would draw and tell the user to ask again with «ارسم لي صورة…» / "draw me an image…" so the image tool runs.',
-      'HARD LIMITS — never claim otherwise: you cannot execute commands or programs on the device, cannot browse, open, edit, or delete the user\'s files, cannot schedule tasks or send reminders, cannot send messages or emails, and cannot access the user\'s accounts. If asked for any of that, say plainly it is not available yet and offer what you can do instead. Never invent a tool result.',
+      'HARD LIMITS — never claim otherwise: destructive shell commands need the user\'s approval first; you cannot send messages or emails as the user, and cannot access the user\'s accounts. Never invent a tool result — execution output comes from the Terminal only.',
       o.languageInstruction || 'LANGUAGE: Always reply in the same language and dialect the user wrote in (Egyptian Arabic for Egyptian Arabic, and likewise for English, French, Spanish, German, or any other), regardless of the app interface language. Write clean, complete sentences. Never mix in broken half-words or fragments from another language; technical terms (AI, Ollama, CPU) are fine as whole words.',
       isCode
         ? 'Keep the Code Agent formats above exactly; brevity and clean code over encyclopedia style.'
@@ -505,8 +505,10 @@
     }
 
     // Wrong self-name: «أنا نيو», "I am Neo", "my name is Neo"...
-    if (/(انا|أنا|اسمي)\s+نيو(\s|$|[.,،])/.test(t)
-      || /\b(i am|i'm|my name is|je suis|soy|ich bin)\s+neo\b/i.test(t)) {
+    if (/(انا|أنا|اسمي)\s+(نيو|نيومي|نيومى|نومي|نومى|نيموا|نيموو+)(\s|$|[.,،!؟?])/.test(t)
+      || /\b(i am|i'm|my name is|je suis|soy|ich bin)\s+(neo|nomi|nemoa|nemoo+)\b/i.test(t)
+      || /\bnomi ai\b/i.test(t)
+      || (/(نيومي|نيومى)/.test(t) && /(انا|أنا|اسمي)/.test(t))) {
       reasons.push('wrong-self-name');
     }
 
@@ -587,6 +589,17 @@
     return { garbled: reasons.length > 0, reasons };
   }
 
+  /* Deterministic name floor (v0.7.4 review): even if the retry
+     also garbles the self-name, the delivered text never says
+     nomi/نيومي — only self-reference patterns are rewritten, a
+     legit discussion of someone called Nomi is untouched. */
+  function sanitizeName(text) {
+    return String(text || '')
+      .replace(/((?:انا|أنا|اسمي)\s+)(?:نيو|نيومي|نيومى|نومي|نومى|نيموا|نيموو+)(?=[\s.,،!؟?]|$)/g, '$1نيمو')
+      .replace(/\b((?:i am|i'm|my name is|je suis|soy|ich bin)\s+)(?:neo|nomi|nemoa|nemoo+)\b/gi, '$1Nemo')
+      .replace(/\bnomi ai\b/gi, 'Nemo AI');
+  }
+
   /* One silent corrective retry. Never loops, never loses the
      original on retry error. Returns { text, retried, garbled,
      reasons } — garbled=true means even the kept text is suspect,
@@ -595,25 +608,25 @@
     const o = opts || {};
     const first = detectGarble(o.reply, { agentId: o.agentId });
     if (!first.garbled || typeof o.retryFn !== 'function') {
-      return { text: o.reply, retried: false, garbled: first.garbled, reasons: first.reasons, kept: 'original' };
+      return { text: sanitizeName(o.reply), retried: false, garbled: first.garbled, reasons: first.reasons, kept: 'original' };
     }
     let retryText;
     try {
       retryText = await o.retryFn(first.reasons);
     } catch (_) {
-      return { text: o.reply, retried: true, garbled: true, reasons: first.reasons, retryFailed: true, kept: 'original' };
+      return { text: sanitizeName(o.reply), retried: true, garbled: true, reasons: first.reasons, retryFailed: true, kept: 'original' };
     }
     if (!retryText || !String(retryText).trim()) {
-      return { text: o.reply, retried: true, garbled: true, reasons: first.reasons, retryFailed: true, kept: 'original' };
+      return { text: sanitizeName(o.reply), retried: true, garbled: true, reasons: first.reasons, retryFailed: true, kept: 'original' };
     }
     const second = detectGarble(retryText, { agentId: o.agentId });
     if (!second.garbled) {
-      return { text: retryText, retried: true, garbled: false, reasons: first.reasons, kept: 'retry' };
+      return { text: sanitizeName(retryText), retried: true, garbled: false, reasons: first.reasons, kept: 'retry' };
     }
     // Both garbled: keep the one with fewer problems (tie: original).
     const keepRetry = second.reasons.length < first.reasons.length;
     return {
-      text: keepRetry ? retryText : o.reply,
+      text: sanitizeName(keepRetry ? retryText : o.reply),
       retried: true,
       garbled: true,
       reasons: keepRetry ? second.reasons : first.reasons,
@@ -621,5 +634,5 @@
     };
   }
 
-  return { INTROS, identityReply, buildSystemPrompt, detectGarble, guardReply, CORRECTIVE_ADDENDUM };
+  return { INTROS, identityReply, buildSystemPrompt, detectGarble, guardReply, sanitizeName, CORRECTIVE_ADDENDUM };
 });

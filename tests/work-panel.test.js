@@ -78,7 +78,7 @@ for (const lang of I18n.APP_LANGUAGES) {
 pass('chrome-like tabs: new/close/reorder/active/+ menu');
 assert.ok(css.includes('.chrome-tab { flex:1 1 0; min-width:0;'), 'tabs shrink like Chrome');
 assert.ok(html.includes('id="previewUrl"'), 'browser tab has URL bar');
-assert.ok(app.includes("opts.browser && opts.url"), 'browser tab navigates');
+assert.ok(app.includes('navigateBrowserTab(tab, opts.url)'), 'browser tab navigates via webview');
 pass('tab shrink + real browser URL bar');
 assert.ok(!app.includes('Type a URL above and press Enter</p>'), 'browser placeholder plain text');
 assert.ok(app.includes('Math.max(...nums) + 1'), 'terminal numbering by max suffix');

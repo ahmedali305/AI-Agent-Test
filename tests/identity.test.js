@@ -65,7 +65,7 @@ ok('canned intros: name is Nemo/نيمو, honest limits, never نيو/Neo', () =
 ok('system prompt pins name, honest limits, language, style rules', () => {
   const p = buildSystemPrompt({ persona: 'You are a helpful personal assistant.', agentId: 'general' });
   for (const w of ['Nemo AI', 'نيمو', 'never "Neo"', 'never "نيو"',
-    'cannot execute commands', 'cannot browse', 'cannot schedule',
+    'NEVER refuse code execution', 'built-in Terminal', 'destructive shell commands need',
     'same language and dialect', 'scientific encyclopedia', 'uncertain']) {
     assert.ok(p.includes(w), 'prompt missing: ' + w);
   }
@@ -273,7 +273,7 @@ ok('app.js wiring: identity branch, temperature in body, guard retry', () => {
     retryFn: async () => { calls++; throw new Error('brain down'); },
   });
   assert.strictEqual(calls, 1);
-  assert.strictEqual(r.text, AHMED_GARBLED);
+  assert.strictEqual(r.text, AHMED_GARBLED.replace('أنا نيو', 'أنا نيمو')); // name floor
   assert.ok(r.garbled && r.retryFailed);
   assert.strictEqual(r.kept, 'original');
   passed++; console.log('ok - guard: retry failure keeps original, never loops');
@@ -286,8 +286,8 @@ ok('app.js wiring: identity branch, temperature in body, guard retry', () => {
   });
   assert.ok(r.garbled && r.retried);
   assert.ok(r.kept === 'original' || r.kept === 'retry');
-  assert.strictEqual(r.text, r.kept === 'original' ? AHMED_GARBLED
-    : 'أنا نيو AI، مساعدك الشخصي على جهازك وبساعدك في حاجات كتير.');
+  assert.strictEqual(r.text, r.kept === 'original' ? AHMED_GARBLED.replace('أنا نيو', 'أنا نيمو')
+    : 'أنا نيمو AI، مساعدك الشخصي على جهازك وبساعدك في حاجات كتير.');
   passed++; console.log('ok - guard: double garble kept + flagged for honest note');
 
   // both garble, original has fewer reasons -> original kept, so the
@@ -298,7 +298,7 @@ ok('app.js wiring: identity branch, temperature in body, guard retry', () => {
     retryFn: async () => AHMED_GARBLED,
   });
   assert.strictEqual(r.kept, 'original');
-  assert.ok(r.text.startsWith('أنا نيو AI، مساعدك'));
+  assert.ok(r.text.startsWith('أنا نيمو AI، مساعدك')); // name floor
   passed++; console.log('ok - guard: kept=original when retry is worse (brain note matches)');
 
   console.log(`\nidentity: ${passed} passed`);

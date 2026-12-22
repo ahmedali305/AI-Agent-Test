@@ -1,5 +1,19 @@
 # Nemo AI — مساعدك الشخصي العائم
 
+## v0.7.4 — Real browser + full terminal + delete-all chats
+Browser tabs are real Electron `<webview>` guests (not iframes), so
+YouTube/Google no longer render blank white from X-Frame-Options.
+Real Chrome user-agent, back/forward/reload, address pill with lock,
+bookmark star + bookmarks bar, favicons, loading state, links that
+want a new window open a new Nemo tab, and a localized error page
+with Retry / Open externally. The terminal is CMD/PowerShell-grade:
+shell selector (PowerShell, PowerShell 7, CMD, Git Bash, WSL, Bash —
+whatever is installed), persistent sessions, cwd prompt, history
+arrows, Ctrl+C interrupt, Ctrl+L/clear, ANSI colors, copy/paste,
+font resize; destructive commands ask approval first. Saved chats
+drawer has a 🗑 delete-all button (confirm includes pinned count),
+leaving a fresh new chat.
+
 ## v0.7.3 — Terminal/Preview side page
 The square panel icon beside «محادثة جديدة» / New Chat opens the
 Terminal + Preview as a split-screen side page: the app window widens

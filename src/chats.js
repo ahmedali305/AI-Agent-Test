@@ -209,6 +209,18 @@
     return state.chats.length < before;
   }
 
+  /* Delete EVERY saved chat including pinned (v0.7.4 trash button).
+     Caller confirms first. Returns {deleted, pinned} counts and
+     leaves the state with one fresh empty chat active. */
+  function deleteAllChats(state, now = Date.now()) {
+    const deleted = (state.chats || []).filter((c) => c.messages && c.messages.length).length;
+    const pinned = (state.chats || []).filter((c) => c.pinned).length;
+    const fresh = createChat(now);
+    state.chats = [fresh];
+    state.activeId = fresh.id;
+    return { deleted, pinned, fresh };
+  }
+
   /* Brain context for a chat: last N user/assistant turns only. */
   function historyFor(chat, limit = 10) {
     return chat.messages
@@ -221,7 +233,7 @@
     STORAGE_KEY, MAX_CHATS, MAX_MESSAGES, TITLE_MAX,
     createChat, titleFromText, addMessage, noteAgent,
     pruneChats, loadState, saveState, deleteChat, historyFor,
-    normalizeChat, sortChats, togglePin,
+    normalizeChat, sortChats, togglePin, deleteAllChats,
     normalizeOpenBehavior, pickInitialChat,
   };
 });

@@ -31,6 +31,7 @@ const Experts = window.NemoExperts;
 const FileMaker = window.NemoFileMaker;
 const Encyclopedia = window.NemoEncyclopedia;
 const Simulations = window.NemoSimulations;
+const Projects = window.NemoProjects;
 /* Reply language (v0.5.1, Ahmed): every RESULT follows the language
    he typed/spoke in, independent of app UI language. rt() = result
    strings in the reply language; t() = UI chrome in app language.
@@ -279,6 +280,60 @@ function makeImageDownloadButton(dataUrl) {
   return btn;
 }
 
+/* Rich message text (v0.7.4): fenced code blocks render as LTR
+   isolated <pre> even inside Arabic RTL bubbles (Ahmed screenshot:
+   code was scrambled by bidi). Inline `code` likewise. */
+function renderRichText(div, text) {
+  div.textContent = '';
+  const parts = String(text || '').split(/```([a-z0-9+#-]*)\n?([\s\S]*?)```/gi);
+  // split with 2 capture groups: [text, lang, code, text, lang, code...]
+  for (let i = 0; i < parts.length; i += 1) {
+    if (i % 3 === 1) continue; // lang group
+    if (i % 3 === 2) {
+      const lang = parts[i - 1] || 'code';
+      const code = parts[i].replace(/\n$/, '');
+      const wrap = document.createElement('div');
+      wrap.className = 'code-wrap'; wrap.dir = 'ltr';
+      const head = document.createElement('div'); head.className = 'code-head';
+      const langEl = document.createElement('span');
+      langEl.className = 'code-lang'; langEl.textContent = lang;
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button'; copyBtn.textContent = '📋 Copy';
+      copyBtn.addEventListener('click', async () => {
+        if (await copyPlainText(code)) { copyBtn.textContent = '✅'; showToast(rt('copiedToast')); }
+      });
+      const expandBtn = document.createElement('button');
+      expandBtn.type = 'button'; expandBtn.textContent = '⛶';
+      expandBtn.addEventListener('click', () => {
+        previewContent('code.' + (lang === 'code' ? 'txt' : lang),
+          new Blob([code], { type: 'text/plain' }), code);
+      });
+      head.append(langEl, copyBtn, expandBtn);
+      if (Experts.runnableLang(lang) || lang === 'code') {
+        const runBtn = document.createElement('button');
+        runBtn.type = 'button'; runBtn.textContent = '▶ Run';
+        runBtn.addEventListener('click', () => executeCodeBlock({ lang, code }));
+        head.appendChild(runBtn);
+      }
+      const pre = document.createElement('pre');
+      pre.className = 'code-block'; pre.dir = 'ltr';
+      pre.textContent = code;
+      wrap.append(head, pre);
+      div.appendChild(wrap);
+    } else if (parts[i]) {
+      const inline = parts[i].split(/`([^`\n]+)`/g);
+      inline.forEach((chunk, j) => {
+        if (!chunk) return;
+        if (j % 2 === 1) {
+          const code = document.createElement('code');
+          code.className = 'inline-code'; code.dir = 'ltr'; code.textContent = chunk;
+          div.appendChild(code);
+        } else div.appendChild(document.createTextNode(chunk));
+      });
+    }
+  }
+  return div;
+}
 function renderMessage(text, kind = 'assistant', imageDataUrl = null, beforeEl = null, lang = null, media = null) {
   const hint = $('emptyHint');
   if (hint) hint.remove();
@@ -333,7 +388,9 @@ function renderMessage(text, kind = 'assistant', imageDataUrl = null, beforeEl =
     }
     div.appendChild(wrap);
   }
-  div.appendChild(document.createTextNode(text));
+  const textWrap = document.createElement('span');
+  renderRichText(textWrap, text);
+  div.appendChild(textWrap);
   if (beforeEl) messagesEl.insertBefore(div, beforeEl); else messagesEl.appendChild(div);
   smoothScrollToBottom();
   return div;
@@ -477,6 +534,7 @@ function attachRegenerate(div) {
 /* ▶ Run code (v0.7.1): JS/Python sandbox, output shown, one
    auto-fix loop via the brain on error. */
 function attachRunCode(div, text) {
+  if (div.querySelector('.code-wrap')) return; // header ▶ Run already there
   const blocks = Experts.extractCodeBlocks(text)
     .filter((b) => Experts.runnableLang(b.lang));
   if (!blocks.length || !window.desktop || !window.desktop.runCode) return;
@@ -524,7 +582,7 @@ function attachRunCode(div, text) {
 
 function finalizeAssistant(div, text, meta = null, lang = null) {
   div.classList.remove('typing', 'streaming');
-  div.textContent = text;
+  renderRichText(div, text);
   const l = lang || currentReplyLang;
   div.dir = Lang.dirFor(l); div.lang = l;
   Chats.addMessage(activeChat, 'assistant', text, Date.now(), meta);
@@ -598,25 +656,12 @@ function renderSources(sources, confidenceLevel, lang = null) {
   return box;
 }
 
-function renderAgentChips(activeAgentId = null) {
-  const chips = $('agentChips');
-  chips.innerHTML = `<span class="chip chip-main">${t('manager')}</span>`;
-  for (const id of activeChat.agents) {
-    const agent = AGENTS.find((a) => a.id === id);
-    if (!agent) continue;
-    const chip = document.createElement('span');
-    chip.className = `chip${id === activeAgentId ? ' chip-active' : ''}`;
-    chip.dataset.agent = agent.id;
-    chip.textContent = agentName(agent);
-    chips.appendChild(chip);
-  }
-}
-
+/* Agents row removed (v0.7.4, Ahmed): routing stays automatic in
+   the background, no chips row and no manager-created messages. */
+function renderAgentChips() {}
 function spawnAgentChip(agent) {
-  const isNew = !activeChat.agents.includes(agent.id);
   Chats.noteAgent(activeChat, agent.id);
-  renderAgentChips(agent.id);
-  return isNew;
+  return false;
 }
 
 function routeAgent(text) {
@@ -1036,7 +1081,7 @@ async function handleImageTool(intent, text, image, bubble, agent, images = [], 
   if (intent.type !== 'generate' && intent.type !== 'websearch' && !image) { finishText(rt('attachImageFirst')); return; }
   if (intent.type === 'websearch') {
     if (!navigator.onLine) { finishText(rt('imageGenFailed', { reason: rt('reasonNetwork') })); return; }
-    bubble.textContent = rt('searchingWebImage');
+    setWorkingStatus(bubble, rt('searchingWebImage'));
     const q = intent.query || text;
     let results = [];
     try {
@@ -1090,24 +1135,24 @@ async function handleImageTool(intent, text, image, bubble, agent, images = [], 
   }
   if (intent.type === 'generate') {
     if (!navigator.onLine) { finishText(rt('imageGenFailed', { reason: rt('reasonNetwork') })); return; }
-    bubble.textContent = rt('drawingImage');
+    setWorkingStatus(bubble, rt('drawingImage'));
     const prompt = await enhanceImagePrompt(text, agent);
     let dataUrl;
     try { dataUrl = await generateImageOnce(prompt, s); }
     catch (err) { finishText(rt('imageGenFailed', { reason: String(err.message || err).slice(0, 160) })); return; }
     lastImageSubject = text;
-    bubble.textContent = rt('verifyingImage');
+    setWorkingStatus(bubble, rt('verifyingImage'));
     let verdict = null;
     try { verdict = await verifyGeneratedImage(dataUrl, text, agent, s,
-      (pct) => { bubble.textContent = rt('visionDownloading', { pct }); }); } catch (_) {}
+      (pct) => { setWorkingStatus(bubble, rt('visionDownloading', { pct })); }); } catch (_) {}
     if (verdict && verdict.match === true) { finishImage(rt('imageVerified'), dataUrl, verdict.detail); return; }
     if (verdict && verdict.match === false) {
-      bubble.textContent = rt('drawingImage');
+      setWorkingStatus(bubble, rt('drawingImage'));
       try {
         const retry = await generateImageOnce(verdict.correctedPrompt || prompt, s);
-        bubble.textContent = rt('verifyingImage');
+        setWorkingStatus(bubble, rt('verifyingImage'));
         let v2 = null;
-        try { v2 = await verifyGeneratedImage(retry, text, agent, s, (pct) => { bubble.textContent = rt('visionDownloading', { pct }); }); } catch (_) {}
+        try { v2 = await verifyGeneratedImage(retry, text, agent, s, (pct) => { setWorkingStatus(bubble, rt('visionDownloading', { pct })); }); } catch (_) {}
         if (v2 && v2.match === true) { finishImage(rt('imageVerified'), retry, v2.detail); return; }
         finishImage(rt('imageMismatch', { issues: (v2 && v2.issues) || verdict.issues || '—' }), retry, (v2 && v2.detail) || verdict.detail);
         return;
@@ -1120,7 +1165,7 @@ async function handleImageTool(intent, text, image, bubble, agent, images = [], 
   if (intent.type === 'ocr') {
     const queue = await buildVisionQueue(s);
     if (!queue.length) {
-      const cap = await localVisionCaption(image, (pct) => { bubble.textContent = rt('visionDownloading', { pct }); });
+      const cap = await localVisionCaption(image, (pct) => { setWorkingStatus(bubble, rt('visionDownloading', { pct })); });
       finishText(cap || rt('visionNoModel')); return;
     }
     const img = await prepareVisionImage(image);
@@ -1131,7 +1176,7 @@ async function handleImageTool(intent, text, image, bubble, agent, images = [], 
       finishText(r.text.trim() === '[no text]' ? rt('ocrNoText') : r.text.trim());
     } catch (err) {
       const cap = await localVisionCaption(image,
-        (pct) => { bubble.textContent = rt('visionDownloading', { pct }); });
+        (pct) => { setWorkingStatus(bubble, rt('visionDownloading', { pct })); });
       const failed = (err.attempts || []).find((a) => !a.ok);
       const reply = cap || rt('visionFailed', { name: failed ? failed.name : 'Vision', reason: attemptReasonText(failed) });
       const detail = [...(err.attempts || [])].reverse().find((a) => !a.ok && a.detail);
@@ -1275,7 +1320,7 @@ async function handleImageTool(intent, text, image, bubble, agent, images = [], 
     const queue = await buildVisionQueue(s);
     if (!queue.length) {
       const reply = await localCaptionReply(image, text, agent,
-        (pct) => { bubble.textContent = rt('visionDownloading', { pct }); });
+        (pct) => { setWorkingStatus(bubble, rt('visionDownloading', { pct })); });
       finishText(reply || rt('visionNoModel')); return;
     }
     try {
@@ -1284,14 +1329,14 @@ async function handleImageTool(intent, text, image, bubble, agent, images = [], 
       finishText(r.text.trim());
     } catch (_) {
       const reply = await localCaptionReply(image, text, agent,
-        (pct) => { bubble.textContent = rt('visionDownloading', { pct }); });
+        (pct) => { setWorkingStatus(bubble, rt('visionDownloading', { pct })); });
       finishText(reply || rt('visionFailed',{name:'Vision',reason:rt('reasonBadRequest')}));
     }
     return;
   }
   if (intent.type === 'edit') {
     if (!navigator.onLine) { finishText(rt('imageGenFailed',{reason:rt('reasonNetwork')})); return; }
-    bubble.textContent = rt('verifyingImage');
+    setWorkingStatus(bubble, rt('verifyingImage'));
     /* Subject anchor (v0.7.1): Ahmed's cartoon dog became an unrelated
        woman because vision description failed silently and the prompt
        had no subject. Now: vision-brain description -> local caption
@@ -1307,7 +1352,7 @@ async function handleImageTool(intent, text, image, bubble, agent, images = [], 
     } catch (_) {}
     if (!description) {
       description = await localVisionCaption(image,
-        (pct) => { bubble.textContent = rt('visionDownloading', { pct }); }) || '';
+        (pct) => { setWorkingStatus(bubble, rt('visionDownloading', { pct })); }) || '';
     }
     if (!description && lastImageSubject) description = lastImageSubject;
     if (!description) {
@@ -1316,14 +1361,14 @@ async function handleImageTool(intent, text, image, bubble, agent, images = [], 
       return;
     }
     const stylePhrase = intent.style || ImageGen.parseStyle(text);
-    bubble.textContent = rt('drawingImage');
+    setWorkingStatus(bubble, rt('drawingImage'));
     let prompt = LocalVision.stylePrompt(description, stylePhrase, text);
     for (let attempt = 0; attempt < 2; attempt += 1) {
       let dataUrl;
       try { dataUrl = await generateImageOnce(prompt, s); }
       catch (err) { finishText(rt('imageGenFailed',{reason:String(err.message||err).slice(0,160)})); return; }
-      bubble.textContent = rt('verifyingImage');
-      const newCaption = await localVisionCaption(dataUrl, (pct) => { bubble.textContent = rt('visionDownloading', { pct }); });
+      setWorkingStatus(bubble, rt('verifyingImage'));
+      const newCaption = await localVisionCaption(dataUrl, (pct) => { setWorkingStatus(bubble, rt('visionDownloading', { pct })); });
       const preserved = newCaption
         ? LocalVision.subjectPreserved(description, newCaption) : null;
       const verdict = await verifyGeneratedImage(dataUrl, description, agent, s);
@@ -1346,7 +1391,7 @@ async function handleImageTool(intent, text, image, bubble, agent, images = [], 
           'Rejected result caption: ' + (newCaption || '—')].join('\n'));
         return;
       }
-      bubble.textContent = rt('drawingImage');
+      setWorkingStatus(bubble, rt('drawingImage'));
     }
     return;
   }
@@ -1836,7 +1881,7 @@ async function handleVideoTool(intent, text, bubble, agent, ctx) {
   try {
     if (intent.type === 'websearch') {
       if (!navigator.onLine) { finishText(rt('videoGenFailed', { reason: rt('reasonNetwork') })); return; }
-      bubble.textContent = rt('searchingWebVideo');
+      setWorkingStatus(bubble, rt('searchingWebVideo'));
       const q = intent.query || text;
       let results = [];
       try {
@@ -1883,7 +1928,7 @@ async function handleVideoTool(intent, text, bubble, agent, ctx) {
       const seedBase = Math.floor(Math.random() * 1e9);
       const styled = [];
       for (let i = 0; i < frameCount; i += 1) {
-        bubble.textContent = rt('processingVideo') + ` ${i + 1}/${frameCount}`;
+        setWorkingStatus(bubble, rt('processingVideo') + ` ${i + 1}/${frameCount}`);
         const at = (outDur * (i + 0.5)) / frameCount;
         let description = '';
         try {
@@ -1905,7 +1950,7 @@ async function handleVideoTool(intent, text, bubble, agent, ctx) {
         await new Promise((res, rej) => { im.onload = res; im.onerror = rej; im.src = dataUrl; });
         styled.push(im);
       }
-      bubble.textContent = rt('processingVideo');
+      setWorkingStatus(bubble, rt('processingVideo'));
       const W = 854, H = Math.max(2, Math.round(854 * (probe.height || 360) / (probe.width || 640)));
       const result = await recordCanvas({ width: W, height: H, durationSec: outDur,
         draw: (ctx, _p, t) => {
@@ -1935,7 +1980,7 @@ async function handleVideoTool(intent, text, bubble, agent, ctx) {
       if (!navigator.onLine) { finishText(rt('videoGenFailed', { reason: rt('reasonNetwork') })); return; }
       const durationSec = Video.clampDuration(
         intent.duration || s.videoDuration || 10, 10);
-      bubble.textContent = rt('makingVideo');
+      setWorkingStatus(bubble, rt('makingVideo'));
       const prompt = await enhanceImagePrompt(text, agent);
       let blob = null, animated = false, veoNote = '';
       const veoRes = await Veo.generate({ prompt, durationSec, brains: s.brains,
@@ -1963,7 +2008,7 @@ async function handleVideoTool(intent, text, bubble, agent, ctx) {
           return;
         }
         let made = await kenBurnsVideo(imageDataUrl, durationSec, ctx.webIndex || 0);
-        bubble.textContent = rt('verifyingVideo');
+        setWorkingStatus(bubble, rt('verifyingVideo'));
         let verdict = null;
         try {
           const frame = await extractFrame(made.blob, durationSec / 2);
@@ -1993,7 +2038,7 @@ async function handleVideoTool(intent, text, bubble, agent, ctx) {
       const probe = await probeVideo(blob).catch(() => ({ duration: durationSec }));
       const actual = Math.floor(probe.duration || durationSec);
       let verdict = null;
-      bubble.textContent = rt('verifyingVideo');
+      setWorkingStatus(bubble, rt('verifyingVideo'));
       try {
         const frame = await extractFrame(blob, Math.min(1, actual / 2));
         verdict = await verifyGeneratedImage(frame, text, agent, s);
@@ -2007,7 +2052,7 @@ async function handleVideoTool(intent, text, bubble, agent, ctx) {
     if (!video) { finishText(rt('attachVideoFirst')); return; }
     const probe = await probeVideo(video.blob);
     const dur = probe.duration;
-    bubble.textContent = rt('processingVideo');
+    setWorkingStatus(bubble, rt('processingVideo'));
     if (intent.type === 'describe' || intent.type === 'summarize') {
       const queue = await buildVisionQueue(s);
       let transcript = ''; let transcriptError = null;
@@ -2030,7 +2075,7 @@ async function handleVideoTool(intent, text, bubble, agent, ctx) {
       }
       if (!visual) {
         visual = await localCaptionReply(grid, text, agent,
-          (pct) => { bubble.textContent = rt('visionDownloading', { pct }); }) || '';
+          (pct) => { setWorkingStatus(bubble, rt('visionDownloading', { pct })); }) || '';
       }
       if (!visual && !transcript) {
         finishText(transcriptError
@@ -2044,7 +2089,7 @@ async function handleVideoTool(intent, text, bubble, agent, ctx) {
       return;
     }
     if (intent.type === 'transcribe' || intent.type === 'captions') {
-      bubble.textContent = rt('transcribingVideo');
+      setWorkingStatus(bubble, rt('transcribingVideo'));
       const { text: transcript, segments, error: trError } = await transcribeVideo(video.blob, s);
       if (!transcript.trim()) {
         finishText(trError
@@ -2186,7 +2231,7 @@ async function collectAttachmentContext(entries, bubble) {
         continue;
       }
       if (entry.kind === 'audio') {
-        bubble.textContent = rt('transcribing');
+        setWorkingStatus(bubble, rt('transcribing'));
         const tr = await transcribeVideo(f, s);
         parts.push(tr.error
           ? `[Audio: ${f.name}, ${Math.round(tr.duration)}s]\n`
@@ -2249,9 +2294,13 @@ function activeWorkTab() { return workTabs.find((t) => t.id === activeWorkTabId)
 function snapshotWorkTab() {
   const tab = activeWorkTab(); if (!tab) return;
   if (tab.type === 'terminal') {
-    tab.data = { output: $('terminalOutput').textContent,
-      input: $('terminalInput').value, lang: $('terminalLang').value };
+    tab.data = { html: $('terminalOutput').innerHTML,
+      input: $('terminalInput').value, lang: $('terminalLang').value,
+      history: tab.history || [], cwd: tab.cwd || '' };
   } else {
+    if (tab.webview && tab.webviewReady) {
+      try { const u = tab.webview.getURL(); if (u && u !== 'about:blank') tab.url = u; } catch (_) {}
+    }
     tab.data = { name: previewFileName, blob: previewBlob, text: previewTextContent, browser: tab.browser, url: tab.url || '' };
   }
 }
@@ -2272,7 +2321,11 @@ function renderWorkTabs() {
     });
     el.addEventListener('auxclick', (e) => { if (e.button === 1) closeWorkTab(tab.id); });
     const icon = document.createElement('span');
-    icon.textContent = tab.type === 'terminal' ? '💻' : '🌐';
+    if (tab.favicon) {
+      const img = document.createElement('img');
+      img.className = 'tab-favicon'; img.src = tab.favicon; img.alt = '';
+      icon.appendChild(img);
+    } else icon.textContent = tab.type === 'terminal' ? '💻' : '🌐';
     const title = document.createElement('span');
     title.className = 'tab-title'; title.textContent = tab.title; title.title = tab.title;
     const close = document.createElement('button');
@@ -2307,16 +2360,20 @@ function applyWorkTab(tab) {
   $('previewPane').classList.toggle('hidden', term);
   if (term) {
     const d = tab.data || {};
-    $('terminalOutput').textContent = d.output
-      || '$ Nemo Terminal — JS/Python sandbox, Shell asks approval first.';
+    if (d.html) $('terminalOutput').innerHTML = d.html;
+    else $('terminalOutput').textContent = d.output
+      || '$ Nemo Terminal — JS/Python sandbox, real shells in the selector.\n';
     $('terminalInput').value = d.input || '';
-    $('terminalLang').value = d.lang || 'javascript';
+    if (d.lang) $('terminalLang').value = d.lang;
+    tab.history = d.history || tab.history || [];
+    tab.cwd = d.cwd || tab.cwd || '';
+    updateTerminalChrome(tab);
+    if (tab.pendingOutput) { const pending = tab.pendingOutput; tab.pendingOutput = ''; terminalAppend(tab, pending); }
+    $('terminalOutput').scrollTop = $('terminalOutput').scrollHeight;
   } else if (tab.browser) {
-    const url = (tab.data && tab.data.url) || tab.url || '';
-    previewContent(url ? new URL(url).hostname : 'Browser',
-      new Blob([''], { type: 'text/html' }),
-      url ? null : '🌐 Type a URL above and press Enter',
-      { fromTab: true, browser: true, url });
+    tab.url = (tab.data && tab.data.url) || tab.url || '';
+    $('previewName').textContent = tab.title || 'Browser';
+    showBrowserTab(tab);
   } else if (tab.data && tab.data.blob) {
     previewContent(tab.data.name, tab.data.blob, tab.data.text, { fromTab: true });
   } else {
@@ -2352,6 +2409,11 @@ function closeWorkTab(id) {
   const idx = workTabs.findIndex((t) => t.id === id);
   if (idx < 0) return;
   const wasActive = id === activeWorkTabId;
+  const closing = workTabs[idx];
+  if (closing.webview) { closing.webview.remove(); closing.webview = null; }
+  if (closing.type === 'terminal' && window.desktop && window.desktop.terminalKill) {
+    window.desktop.terminalKill({ sessionId: 'tab-' + closing.id }).catch(() => {});
+  }
   workTabs.splice(idx, 1);
   if (!workTabs.length) {
     activeWorkTabId = null; renderWorkTabs(); setWorkPanelOpen(false); return;
@@ -2390,6 +2452,177 @@ function showWorkPanel(tab, opts) {
   }
   return setWorkPanelOpen(true, tab || 'terminal');
 }
+/* Real browser tabs (v0.7.4): Electron <webview> guests replace the
+   iframe — YouTube/Google block framing (X-Frame-Options), which is
+   why Ahmed saw a blank white page. Each browser tab owns its
+   webview (history/scroll survive tab switches), with Chrome/Brave
+   chrome: back/forward/reload, address pill + lock, bookmark star +
+   bookmarks bar, favicons, loading spinner, localized error page. */
+function normalizeBrowserUrl(input) {
+  const raw = String(input || '').trim();
+  if (!raw) return '';
+  if (/^https?:\/\//i.test(raw)) { try { return new URL(raw).toString(); } catch (_) { return ''; } }
+  if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/\S*)?$/i.test(raw)) {
+    try { return new URL('http://' + raw).toString(); } catch (_) { return ''; }
+  }
+  if (!/\s/.test(raw) && /^[^\s]+\.[^\s]{2,}(\/\S*)?$/.test(raw)) {
+    try { return new URL('https://' + raw).toString(); } catch (_) { return ''; }
+  }
+  return 'https://www.google.com/search?q=' + encodeURIComponent(raw);
+}
+function browserUserAgent() {
+  return navigator.userAgent
+    .replace(/\sElectron\/[\d.]+/i, '').replace(/\snemo-ai\/[\d.]+/i, '');
+}
+let bookmarks = [];
+try { bookmarks = JSON.parse(localStorage.getItem('nemo_bookmarks') || '[]'); } catch (_) { bookmarks = []; }
+function saveBookmarks() { try { localStorage.setItem('nemo_bookmarks', JSON.stringify(bookmarks)); } catch (_) {} }
+function renderBookmarks() {
+  const bar = $('bookmarksBar'); if (!bar) return;
+  const tab = activeWorkTab();
+  const show = Boolean(tab && tab.browser && bookmarks.length);
+  bar.classList.toggle('hidden', !show);
+  bar.innerHTML = '';
+  bookmarks.forEach((bm) => {
+    const chip = document.createElement('button');
+    chip.type = 'button'; chip.className = 'bookmark-chip'; chip.title = bm.url;
+    if (bm.favicon) { const img = document.createElement('img'); img.src = bm.favicon; img.alt = ''; chip.appendChild(img); }
+    const label = document.createElement('span'); label.textContent = bm.title || bm.url;
+    chip.appendChild(label);
+    chip.addEventListener('click', () => navigateBrowserTab(activeWorkTab(), bm.url));
+    chip.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      bookmarks = bookmarks.filter((b) => b.url !== bm.url);
+      saveBookmarks(); renderBookmarks(); updateBrowserChrome();
+    });
+    bar.appendChild(chip);
+  });
+}
+function updateBrowserChrome() {
+  const tab = activeWorkTab();
+  const isBrowser = Boolean(tab && tab.browser);
+  $('browserNav').classList.toggle('hidden', !isBrowser);
+  $('previewName').classList.toggle('hidden', isBrowser);
+  $('previewDownload').classList.toggle('hidden', isBrowser);
+  if (!isBrowser) { $('bookmarksBar').classList.add('hidden'); return; }
+  const view = tab.webview;
+  const ready = Boolean(view && tab.webviewReady);
+  $('browserBack').disabled = !(ready && view.canGoBack());
+  $('browserForward').disabled = !(ready && view.canGoForward());
+  $('browserReload').classList.toggle('loading', Boolean(tab.loading));
+  $('browserReload').textContent = tab.loading ? '↻' : '↻';
+  const url = tab.url || '';
+  if (document.activeElement !== $('previewUrl')) $('previewUrl').value = url;
+  $('browserLock').textContent = url.startsWith('https://') ? '🔒' : '🌐';
+  const starred = bookmarks.some((b) => b.url === url);
+  $('browserStar').textContent = starred ? '★' : '☆';
+  $('browserStar').classList.toggle('starred', starred);
+  renderBookmarks();
+  const err = $('browserError');
+  if (tab.error) {
+    $('browserErrorTitle').textContent = t('browserErrorTitle');
+    $('browserErrorBody').textContent = t('browserErrorBody', { url: tab.error.url || url });
+    $('browserErrorDetail').textContent = tab.error.detail || '';
+    $('browserRetry').textContent = t('browserRetry');
+    $('browserErrorExternal').textContent = t('browserOpenExternal');
+    err.classList.remove('hidden');
+  } else err.classList.add('hidden');
+}
+function ensureBrowserView(tab) {
+  if (tab.webview) return tab.webview;
+  const view = document.createElement('webview');
+  view.setAttribute('partition', 'persist:nemo-browser');
+  view.setAttribute('useragent', browserUserAgent());
+  view.setAttribute('allowpopups', '');
+  view.dataset.tabId = String(tab.id);
+  tab.webview = view; tab.webviewReady = false; tab.loading = false;
+  const sync = () => {
+    try {
+      const url = view.getURL();
+      if (url && url !== 'about:blank') tab.url = url;
+    } catch (_) {}
+    if (activeWorkTab() === tab) updateBrowserChrome();
+  };
+  view.addEventListener('dom-ready', () => {
+    tab.webviewReady = true;
+    /* Navigation requested before dom-ready is lost by the guest
+       (src set pre-attach stays about:blank) — replay it now. */
+    try {
+      const target = tab.pendingUrl || tab.url;
+      tab.pendingUrl = '';
+      const current = view.getURL();
+      if (target && target !== 'about:blank' && current !== target) {
+        view.loadURL(target).catch(() => {});
+      }
+    } catch (_) {}
+    sync();
+  });
+  view.addEventListener('did-start-loading', () => { tab.loading = true; tab.error = null; sync(); });
+  view.addEventListener('did-stop-loading', () => { tab.loading = false; sync(); });
+  view.addEventListener('did-navigate', (e) => {
+    /* The guest's initial about:blank must not clobber a real
+       pending navigation (that left YouTube blank, v0.7.4 test). */
+    if (e.url === 'about:blank' && tab.url && tab.url !== 'about:blank') return;
+    tab.url = e.url; tab.error = null; sync();
+  });
+  view.addEventListener('did-navigate-in-page', (e) => { if (e.isMainFrame) { tab.url = e.url; sync(); } });
+  view.addEventListener('page-title-updated', (e) => {
+    if (e.title) { tab.title = e.title.slice(0, 60); renderWorkTabs(); }
+  });
+  view.addEventListener('page-favicon-updated', (e) => {
+    if (e.favicons && e.favicons[0]) { tab.favicon = e.favicons[0]; renderWorkTabs(); }
+  });
+  view.addEventListener('did-fail-load', (e) => {
+    if (!e.isMainFrame || e.errorCode === -3) return; // -3 = aborted (redirects)
+    tab.loading = false;
+    tab.error = { url: e.validatedURL || tab.url,
+      detail: `${e.errorCode} ${e.errorDescription || ''}`.trim() };
+    sync();
+  });
+  view.addEventListener('new-window', (e) => {
+    e.preventDefault();
+    if (e.url) openBrowserTab(e.url);
+  });
+  view.src = tab.url || 'about:blank';
+  $('browserViews').appendChild(view);
+  return view;
+}
+function showBrowserTab(tab) {
+  $('browserViews').classList.remove('hidden');
+  $('previewFrame').classList.add('hidden');
+  $('previewCanvas').classList.add('hidden');
+  $('previewText').classList.add('hidden');
+  workTabs.forEach((other) => {
+    if (other.webview) other.webview.classList.toggle('hidden', other !== tab);
+  });
+  if (window.desktop) ensureBrowserView(tab);
+  else { // plain-browser demo fallback: iframe (may be frame-blocked)
+    const frame = $('previewFrame');
+    frame.classList.remove('hidden'); frame.removeAttribute('sandbox');
+    frame.removeAttribute('srcdoc'); if (tab.url) frame.src = tab.url;
+  }
+  updateBrowserChrome();
+}
+function navigateBrowserTab(tab, input) {
+  const url = normalizeBrowserUrl(input);
+  if (!tab || !url) return;
+  tab.browser = true; tab.url = url; tab.error = null;
+  try { tab.title = new URL(url).hostname; } catch (_) {}
+  showBrowserTab(tab);
+  if (tab.webview) {
+    if (tab.webviewReady) tab.webview.loadURL(url).catch(() => {});
+    else tab.pendingUrl = url; // replayed on dom-ready
+  }
+  renderWorkTabs(); updateBrowserChrome();
+}
+function openBrowserTab(url) {
+  const tab = createWorkTab('preview', 'Browser');
+  tab.browser = true;
+  setWorkPanelOpen(true);
+  if (url) navigateBrowserTab(tab, url);
+  return tab;
+}
+
 let previewPdfState = null; // { name, blob, text, canvasShown }
 function pdfPluginAvailable() {
   try {
@@ -2447,10 +2680,12 @@ function previewContent(name, blob, text, opts) {
     return;
   }
   previewBlob = blob; previewFileName = name; previewTextContent = text;
-  const urlBar = $('previewUrl');
-  if (urlBar) {
-    urlBar.classList.toggle('hidden', !(opts && opts.browser));
-    if (opts && opts.browser) urlBar.value = opts.url || '';
+  if (!(opts && opts.browser)) {
+    $('browserViews').classList.add('hidden');
+    $('browserNav').classList.add('hidden');
+    $('bookmarksBar').classList.add('hidden');
+    $('previewName').classList.remove('hidden');
+    $('previewDownload').classList.remove('hidden');
   }
   $('previewName').textContent = name;
   const frame = $('previewFrame'); const pre = $('previewText');
@@ -2458,10 +2693,9 @@ function previewContent(name, blob, text, opts) {
   const ext = Attach.extOf(name);
   previewPdfState = null;
   toggle.classList.add('hidden');
-  if (opts && opts.browser && opts.url) {
-    frame.removeAttribute('sandbox');
-    frame.classList.remove('hidden'); pre.classList.add('hidden'); canvas.classList.add('hidden');
-    frame.removeAttribute('srcdoc'); frame.src = opts.url;
+  if (opts && opts.browser) {
+    const tab = activeWorkTab();
+    if (tab) { tab.browser = true; if (opts.url) navigateBrowserTab(tab, opts.url); else showBrowserTab(tab); }
   } else if (ext === 'html' || ext === 'htm') {
     frame.setAttribute('sandbox', 'allow-scripts');
     frame.classList.remove('hidden'); pre.classList.add('hidden'); canvas.classList.add('hidden');
@@ -2491,25 +2725,159 @@ function previewContent(name, blob, text, opts) {
     pre.textContent = name + ' — ' + Attach.formatSize(blob.size);
   }
 }
+/* Full terminal (v0.7.4): real shells (PowerShell/CMD/Git Bash/WSL/
+   Bash…) as persistent sessions, ANSI colors, history, Ctrl+C,
+   clear, cwd prompt, copy/paste, font resize. JS/Python stay as
+   sandbox modes in the same selector. Destructive commands are
+   approval-gated in main. */
+const ANSI_COLORS = ['#1e1e2e','#f38ba8','#a6e3a1','#f9e2af','#89b4fa','#cba6f7','#94e2d5','#bac2de'];
+const ANSI_BRIGHT = ['#585b70','#f38ba8','#a6e3a1','#f9e2af','#89b4fa','#cba6f7','#94e2d5','#ffffff'];
+function ansiToHtml(text) {
+  const esc = (x) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  let html = ''; let bold = false; let color = ''; let bg = '';
+  const parts = String(text).split(/\x1b\[([0-9;]*)m/);
+  const wrap = (chunk) => {
+    if (!chunk) return '';
+    const style = [color ? `color:${color}` : '', bg ? `background:${bg}` : ''].filter(Boolean).join(';');
+    const cls = bold ? ' class="ansi-bold"' : '';
+    return (style || cls) ? `<span${cls}${style ? ` style="${style}"` : ''}>${esc(chunk)}</span>` : esc(chunk);
+  };
+  parts.forEach((part, i) => {
+    if (i % 2 === 0) { html += wrap(part.replace(/\x1b\][^\x07]*\x07/g, '').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')); return; }
+    const codes = part === '' ? [0] : part.split(';').map(Number);
+    for (let j = 0; j < codes.length; j += 1) {
+      const c = codes[j];
+      if (c === 0) { bold = false; color = ''; bg = ''; }
+      else if (c === 1) bold = true;
+      else if (c === 22) bold = false;
+      else if (c >= 30 && c <= 37) color = ANSI_COLORS[c - 30];
+      else if (c >= 90 && c <= 97) color = ANSI_BRIGHT[c - 90];
+      else if (c === 39) color = '';
+      else if (c >= 40 && c <= 47) bg = ANSI_COLORS[c - 40];
+      else if (c === 49) bg = '';
+      else if ((c === 38 || c === 48) && codes[j + 1] === 5) {
+        const n = codes[j + 2] || 0;
+        const col = n < 8 ? ANSI_COLORS[n] : n < 16 ? ANSI_BRIGHT[n - 8] : `rgb(${Math.min(255, (n - 16) * 10)},160,220)`;
+        if (c === 38) color = col; else bg = col;
+        j += 2;
+      } else if ((c === 38 || c === 48) && codes[j + 1] === 2) {
+        const col = `rgb(${codes[j + 2] || 0},${codes[j + 3] || 0},${codes[j + 4] || 0})`;
+        if (c === 38) color = col; else bg = col;
+        j += 4;
+      }
+    }
+  });
+  return html;
+}
+function terminalAppend(tab, text) {
+  const out = $('terminalOutput');
+  let clean = String(text).replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+    .replace(/.*bash: cannot set terminal process group.*\n?/g, '')
+    .replace(/.*bash: no job control in this shell\n?/g, '');
+  const markers = [...clean.matchAll(/__NEMO_CWD__([^\n]*)\n?/g)];
+  if (markers.length) {
+    tab.cwd = markers[markers.length - 1][1].trim();
+    clean = clean.replace(/__NEMO_CWD__[^\n]*\n?/g, '');
+    if (activeWorkTab() === tab) updateTerminalChrome(tab);
+  }
+  /* Interactive shells print the prompt, then echo the typed line
+     after a second prompt — drop the empty duplicate prompt line. */
+  clean = clean.replace(/^([^\n]*[#$])\s*\n(?=\1\s)/gm, '');
+  if (!clean) return;
+  out.insertAdjacentHTML('beforeend', ansiToHtml(clean));
+  while (out.innerHTML.length > 300000) out.removeChild(out.firstChild);
+  out.scrollTop = out.scrollHeight;
+}
+function updateTerminalChrome(tab) {
+  const cwd = (tab && tab.cwd) || '';
+  $('terminalCwd').textContent = cwd;
+  $('terminalCwd').title = cwd;
+  const short = cwd ? cwd.split(/[\\/]/).filter(Boolean).pop() : '';
+  $('terminalPrompt').textContent = short ? short + ' $' : '$';
+  $('terminalPrompt').title = cwd;
+}
+function terminalColsRows() {
+  const out = $('terminalOutput');
+  const font = parseFloat(getComputedStyle(out).fontSize) || 12.5;
+  return {
+    cols: Math.max(40, Math.floor(out.clientWidth / (font * 0.6))),
+    rows: Math.max(10, Math.floor(out.clientHeight / (font * 1.6))),
+  };
+}
+async function ensureTerminalSession(tab, shell) {
+  if (!window.desktop || !window.desktop.terminalStart) return false;
+  if (tab.sessionShell === shell && tab.sessionStarted) return true;
+  const { cols, rows } = terminalColsRows();
+  const result = await window.desktop.terminalStart({
+    sessionId: 'tab-' + tab.id, shell, cwd: tab.cwd || undefined, cols, rows,
+  });
+  if (result && result.ok) {
+    tab.sessionShell = shell; tab.sessionStarted = true;
+    tab.cwd = result.cwd || tab.cwd;
+    updateTerminalChrome(tab);
+    return true;
+  }
+  terminalAppend(tab, `\n[shell failed: ${(result && result.error) || 'unknown'}]\n`);
+  return false;
+}
 async function runTerminal() {
+  const tab = activeWorkTab();
+  if (!tab || tab.type !== 'terminal') return;
   const lang = $('terminalLang').value;
   const code = $('terminalInput').value.trim();
   if (!code) return;
-  const out = $('terminalOutput');
-  out.textContent += '\n$ ' + code + '\n';
-  let result;
-  if (lang === 'shell') {
-    result = window.desktop && window.desktop.runShell
-      ? await window.desktop.runShell({ command: code })
-      : { ok: false, error: 'shell needs the desktop app + your approval' };
-  } else {
-    result = window.desktop && window.desktop.runCode
+  tab.history = tab.history || [];
+  if (tab.history[tab.history.length - 1] !== code) tab.history.push(code);
+  tab.historyIndex = tab.history.length;
+  $('terminalInput').value = '';
+  if (code === 'clear' || code === 'cls') { $('terminalOutput').innerHTML = ''; return; }
+  /* Real shells echo the command themselves; only sandbox modes
+     need the renderer-side prompt echo (else duplicated lines). */
+  if (['javascript', 'python', 'shell'].includes(lang)) {
+    terminalAppend(tab, ($('terminalPrompt').textContent || '$') + ' ' + code + '\n');
+  }
+  if (lang === 'javascript' || lang === 'python') {
+    const result = window.desktop && window.desktop.runCode
       ? await window.desktop.runCode({ lang, code })
       : { ok: false, error: 'sandbox needs the desktop app' };
+    terminalAppend(tab, (result.output || '')
+      + (result.error ? '\n❌ ' + result.error : '')
+      + (result.ok && !result.output ? '✅' : '') + '\n');
+    return;
   }
-  out.textContent += (result.output || '') + (result.error ? '\n❌ ' + result.error : '')
-    + (result.ok && !result.output ? '✅' : '') + '\n';
-  out.scrollTop = out.scrollHeight;
+  if (lang === 'shell') { // legacy one-shot, approval in main
+    const result = window.desktop && window.desktop.runShell
+      ? await window.desktop.runShell({ command: code })
+      : { ok: false, error: 'shell needs the desktop app' };
+    terminalAppend(tab, (result.output || '')
+      + (result.error ? '\n❌ ' + result.error : '') + '\n');
+    return;
+  }
+  if (await ensureTerminalSession(tab, lang)) {
+    await window.desktop.terminalInput({ sessionId: 'tab-' + tab.id, line: code });
+  }
+}
+let terminalFontSize = 13.5;
+function setTerminalFont(delta) {
+  terminalFontSize = Math.min(20, Math.max(10, terminalFontSize + delta));
+  $('terminalOutput').style.fontSize = terminalFontSize + 'px';
+  const tab = activeWorkTab();
+  if (tab && tab.sessionStarted && window.desktop && window.desktop.terminalResize) {
+    window.desktop.terminalResize({ sessionId: 'tab-' + tab.id, ...terminalColsRows() }).catch(() => {});
+  }
+}
+async function populateShellSelector() {
+  const select = $('terminalLang');
+  if (!select || !window.desktop || !window.desktop.terminalShells) return;
+  try {
+    const shells = await window.desktop.terminalShells();
+    shells.forEach((shell) => {
+      const opt = document.createElement('option');
+      opt.value = shell.id; opt.textContent = shell.label;
+      select.appendChild(opt);
+    });
+    if (shells.length) select.value = shells[0].id;
+  } catch (_) {}
 }
 if ($('workPanelBtn')) {
   $('workPanelBtn').addEventListener('click', () => setWorkPanelOpen(!workPanelOpen, 'terminal'));
@@ -2543,20 +2911,102 @@ if ($('workPanelBtn')) {
   }
   $('closeWorkPanel').addEventListener('click', () => setWorkPanelOpen(false));
   $('terminalRun').addEventListener('click', runTerminal);
-  $('terminalInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') runTerminal(); });
-  const urlBar = $('previewUrl');
-  if (urlBar) urlBar.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter') return;
-    let url = urlBar.value.trim();
-    if (!url) return;
-    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
-    try { url = new URL(url).toString(); } catch (_) { return; }
+  $('terminalClear').addEventListener('click', () => { $('terminalOutput').innerHTML = ''; $('terminalInput').focus(); });
+  $('terminalFontUp').addEventListener('click', () => setTerminalFont(1));
+  $('terminalFontDown').addEventListener('click', () => setTerminalFont(-1));
+  $('terminalLang').addEventListener('change', async () => {
     const tab = activeWorkTab();
-    if (tab) { tab.browser = true; tab.url = url; tab.title = new URL(url).hostname; }
-    previewContent(new URL(url).hostname, new Blob([''], { type: 'text/html' }),
-      null, { fromTab: true, browser: true, url });
-    renderWorkTabs();
+    if (!tab || tab.type !== 'terminal') return;
+    const shell = $('terminalLang').value;
+    if (!['javascript', 'python', 'shell'].includes(shell)) {
+      tab.sessionStarted = false;
+      await ensureTerminalSession(tab, shell);
+    }
+    $('terminalInput').focus();
   });
+  $('terminalInput').addEventListener('keydown', async (e) => {
+    const tab = activeWorkTab();
+    if (e.key === 'Enter') { runTerminal(); return; }
+    if (!tab) return;
+    tab.history = tab.history || [];
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (tab.history.length) {
+        tab.historyIndex = Math.max(0, (tab.historyIndex == null ? tab.history.length : tab.historyIndex) - 1);
+        $('terminalInput').value = tab.history[tab.historyIndex] || '';
+      }
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      tab.historyIndex = Math.min(tab.history.length, (tab.historyIndex || 0) + 1);
+      $('terminalInput').value = tab.history[tab.historyIndex] || '';
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
+      e.preventDefault(); $('terminalOutput').innerHTML = '';
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c'
+      && !window.getSelection().toString()) {
+      e.preventDefault();
+      terminalAppend(tab, '^C\n');
+      if (window.desktop && window.desktop.terminalInterrupt) {
+        await window.desktop.terminalInterrupt({ sessionId: 'tab-' + tab.id, cwd: tab.cwd || '' });
+      }
+    }
+  });
+  if (window.desktop && window.desktop.onTerminalData) {
+    window.desktop.onTerminalData(({ sessionId, data }) => {
+      const tab = workTabs.find((t) => 'tab-' + t.id === sessionId);
+      if (!tab) return;
+      if (activeWorkTab() === tab) terminalAppend(tab, data);
+      else { tab.pendingOutput = (tab.pendingOutput || '') + data; }
+    });
+  }
+  populateShellSelector();
+  const urlBar = $('previewUrl');
+  if (urlBar) {
+    urlBar.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') navigateBrowserTab(activeWorkTab(), urlBar.value);
+      if (e.key === 'Escape') urlBar.blur();
+    });
+    urlBar.addEventListener('focus', () => urlBar.select());
+  }
+  $('browserBack').addEventListener('click', () => {
+    const tab = activeWorkTab();
+    if (tab && tab.webview && tab.webviewReady && tab.webview.canGoBack()) tab.webview.goBack();
+  });
+  $('browserForward').addEventListener('click', () => {
+    const tab = activeWorkTab();
+    if (tab && tab.webview && tab.webviewReady && tab.webview.canGoForward()) tab.webview.goForward();
+  });
+  $('browserReload').addEventListener('click', () => {
+    const tab = activeWorkTab();
+    if (!tab || !tab.webview) return;
+    if (tab.loading) tab.webview.stop();
+    else if (tab.webviewReady) tab.webview.reload();
+  });
+  const openCurrentExternal = () => {
+    const tab = activeWorkTab();
+    const url = tab && (tab.error ? tab.error.url : tab.url);
+    if (!url) return;
+    if (window.desktop && window.desktop.openExternal) window.desktop.openExternal(url);
+    else window.open(url, '_blank', 'noopener');
+  };
+  $('browserExternal').addEventListener('click', openCurrentExternal);
+  $('browserErrorExternal').addEventListener('click', openCurrentExternal);
+  $('browserRetry').addEventListener('click', () => {
+    const tab = activeWorkTab();
+    if (tab) navigateBrowserTab(tab, tab.error ? tab.error.url : tab.url);
+  });
+  $('browserStar').addEventListener('click', () => {
+    const tab = activeWorkTab();
+    if (!tab || !tab.url) return;
+    if (bookmarks.some((b) => b.url === tab.url)) {
+      bookmarks = bookmarks.filter((b) => b.url !== tab.url);
+    } else {
+      bookmarks.push({ url: tab.url, title: tab.title || tab.url, favicon: tab.favicon || '' });
+    }
+    saveBookmarks(); updateBrowserChrome();
+  });
+  if (window.desktop && window.desktop.onBrowserNewTab) {
+    window.desktop.onBrowserNewTab((url) => openBrowserTab(url));
+  }
   $('previewDownload').addEventListener('click', () => {
     if (previewBlob) downloadBlob(previewBlob, previewBlob.type, 'nemo-file', previewFileName);
   });
@@ -2689,6 +3139,7 @@ async function handleDrugInfo(intent, bubble, agent) {
    spawns only the needed helpers (cap 5) in parallel with progress
    chips, then synthesizes with sources. Never 200 running. */
 async function handleDeepResearch(text, bubble, agent) {
+  setWorkingStatus(bubble, rt('workingSearching'));
   const helpers = Experts.planHelpers(text);
   const row = document.createElement('div'); row.className = 'sources';
   const chips = helpers.map((h) => {
@@ -2705,7 +3156,7 @@ async function handleDeepResearch(text, bubble, agent) {
       : await Search.searchSources(text, { fetchFn: (u, o) => fetch(u, o), timeoutMs: 7000 });
   } catch (_) {}
   const sourceContext = Search.buildSourceContext(sources);
-  const results = await Promise.all(helpers.map(async (h, i) => {
+  const results = await Experts.runHelperQueue(helpers, async (h, i) => {
     try {
       const r = await askBrain(agent,
         'You are the ' + h.id + ' helper agent. Task: ' + h.task
@@ -2717,7 +3168,7 @@ async function handleDeepResearch(text, bubble, agent) {
       chips[i].textContent = '⚠️ ' + h.id;
       return '[' + h.id + '] (unavailable)';
     }
-  }));
+  }, 5); // unlimited helpers, max 5 parallel, rest queue
   let reply;
   try {
     const synth = await askBrain(agent,
@@ -2730,6 +3181,194 @@ async function handleDeepResearch(text, bubble, agent) {
   }
   await revealText(bubble, reply);
   finalizeAssistant(bubble, reply, { sources, confidence: Search.confidenceFor(sources).level });
+}
+
+/* Run-code intent (v0.7.4): «رن انت الكود» executes the provided or
+   last code block in a terminal tab and shows real output — never
+   a refusal. How-to questions stay chat (guarded by caller). */
+async function executeCodeBlock(block) {
+  const lang = Experts.runnableLang(block.lang) || 'javascript';
+  await showWorkPanel('terminal', { newTab: true, title: 'Terminal · ' + lang });
+  $('terminalLang').value = lang;
+  const tab = activeWorkTab();
+  terminalAppend(tab, '$ ' + block.code + '\n');
+  let result = window.desktop && window.desktop.runCode
+    ? await window.desktop.runCode({ lang, code: block.code })
+    : { ok: false, error: 'sandbox needs the desktop app' };
+  terminalAppend(tab, (result.ok ? '✅ ' : '❌ ')
+    + (result.output || '') + (result.error ? '\n' + result.error : '') + '\n');
+  return result;
+}
+async function handleRunCodeIntent(text, bubble) {
+  setWorkingStatus(bubble, rt('workingRunning'));
+  let blocks = Experts.extractCodeBlocks(text)
+    .filter((b) => Experts.runnableLang(b.lang) || !b.lang);
+  if (!blocks.length) {
+    const msgs = (activeChat && activeChat.messages) || [];
+    for (let i = msgs.length - 1; i >= 0 && !blocks.length; i -= 1) {
+      blocks = Experts.extractCodeBlocks(msgs[i].text || '')
+        .filter((b) => Experts.runnableLang(b.lang) || !b.lang);
+    }
+  }
+  bubble.remove();
+  if (!blocks.length) {
+    const div = addMessage(rt('runCodeNone'), 'assistant');
+    attachRegenerate(div);
+    return;
+  }
+  const result = await executeCodeBlock(blocks[0]);
+  const output = (result.output || '') + (result.error ? '\n' + result.error : '');
+  const reply = rt('runCodeDone') + '\n```\n' + (output.trim() || '✅') + '\n```';
+  const div = addMessage(reply, 'assistant');
+  attachRegenerate(div);
+}
+
+/* Project builder (v0.7.4): scaffold -> preview -> run -> zip.
+   Stack decided by Projects.parseProjectIntent; brain may generate
+   richer files (validated), template is the guaranteed floor. */
+async function handleProjectBuild(intent, text, bubble, agent) {
+  setWorkingStatus(bubble, rt('workingBuilding'));
+  const tpl = Projects.templateFiles(intent);
+  let files = tpl.files;
+  try {
+    const r = await Promise.race([
+      askBrain(agent,
+      'Build a complete ' + intent.stack + ' ' + intent.kind + ' project. Request: ' + text
+      + '\nReply with ONLY JSON: {"files":[{"path":"index.html","content":"..."}]}'
+      + ' — complete working files, no placeholders, max 12 files.',
+      null, [], null, '', false, null, currentReplyLang),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('brain timeout')), 20000)),
+    ]);
+    const json = r.text.slice(r.text.indexOf('{'), r.text.lastIndexOf('}') + 1);
+    const parsed = Projects.validateBrainFiles(JSON.parse(json).files);
+    if (parsed && parsed.some((f) => /index\.html$/.test(f.path) || f.path === 'server.js')) {
+      const names = new Set(parsed.map((f) => f.path));
+      files = [...parsed, ...tpl.files.filter((f) => !names.has(f.path)
+        && (f.path === 'package.json' || f.path === 'preview.html' || f.path === 'README.md'))];
+    }
+  } catch (_) { /* template floor */ }
+  for (const f of files.slice(0, 6)) {
+    setWorkingStatus(bubble, rt('workingEditing', { file: f.path }));
+    await new Promise((r) => setTimeout(r, 180));
+  }
+  const name = Projects.slug(intent.name || intent.topic, 'nemo-project') + '-' + intent.stack;
+  let dir = '';
+  if (window.desktop && window.desktop.projectWrite) {
+    const written = await window.desktop.projectWrite({ name, files });
+    if (written && written.ok) dir = written.dir;
+  }
+  bubble.remove();
+  const zipBytes = FileMaker.zipStore(files.map((f) => ({ name: f.path, data: f.content })));
+  const zipBlob = new Blob([zipBytes], { type: 'application/zip' });
+  const list = files.map((f) => '• ' + f.path).join('\n');
+  const div = addMessage('🏗️ ' + name + ' (' + intent.stack + ')\n' + list
+    + (dir ? '\n📁 ' + dir : ''), 'assistant', null, null, null,
+    { type: 'file', blob: zipBlob, mime: 'application/zip', name: name + '.zip' });
+  attachRegenerate(div);
+  // Preview in browser tab (inline entry so it works before install).
+  const previewFile = files.find((f) => f.path === tpl.preview)
+    || files.find((f) => /index\.html$/.test(f.path));
+  if (previewFile) {
+    let html = previewFile.content;
+    const css = files.find((f) => /(^|\/)style\.css$/.test(f.path));
+    const js = files.find((f) => /(^|\/)(script|game|app)\.js$/.test(f.path));
+    if (css && !html.includes('<style')) html = html.replace('</head>', '<style>' + css.content + '</style></head>');
+    if (js && !html.includes(js.content.slice(0, 40))) {
+      html = html.replace(/<script src="[^"]+"><\/script>/, '<script>' + js.content + '<\/script>');
+    }
+    previewContent(name + '/' + previewFile.path,
+      new Blob([html], { type: 'text/html' }), html);
+  }
+  // Run in terminal tab with approval (install/dev/server).
+  if (tpl.run && dir && window.desktop && window.desktop.projectApproveRun) {
+    const approved = await window.desktop.projectApproveRun({ command: tpl.run, dir });
+    if (approved && approved.ok) {
+      await showWorkPanel('terminal', { newTab: true, title: 'Terminal · ' + name });
+      const shell = $('terminalLang').value;
+      const tab = activeWorkTab();
+      if (!['javascript', 'python', 'shell'].includes(shell)
+        && await ensureTerminalSession(tab, shell)) {
+        const cd = shell === 'cmd' ? 'cd /d "' + dir + '"'
+          : shell === 'powershell' || shell === 'pwsh' ? 'Set-Location "' + dir + '"'
+          : 'cd "' + dir.replace(/\\/g, '/') + '"';
+        /* Windows: npm.ps1 is execution-policy blocked and PS 5.1
+           has no && — use npm.cmd and ; (v0.7.4 review). */
+        let runCmd = tpl.run;
+        if (['cmd', 'powershell', 'pwsh'].includes(shell)) {
+          runCmd = runCmd.replace(/\bnpm\b/g, 'npm.cmd')
+            .replace(/^python\b/, 'py -3');
+          if (shell === 'powershell') runCmd = runCmd.replace(/\s*&&\s*/g, '; ');
+        }
+        await window.desktop.terminalInput({ sessionId: 'tab-' + tab.id, line: cd });
+        await window.desktop.terminalInput({ sessionId: 'tab-' + tab.id, line: runCmd });
+        if (tpl.port) {
+          setTimeout(() => openBrowserTab('http://localhost:' + tpl.port + '/'), 2500);
+        }
+      }
+    }
+  }
+}
+
+/* Cyber lab (v0.7.4): vuln-check own/local targets in terminal.
+   Non-local targets require explicit authorization confirmation;
+   unauthorized hacking is refused with a defensive alternative. */
+async function handleCyberLab(intent, text, bubble) {
+  setWorkingStatus(bubble, rt('workingScanning'));
+  const target = intent.target || 'localhost';
+  if (!intent.loopback) { // LAN/public: explicit authorization first
+    const ok = window.confirm('⚠️ ' + target + '\n' + t('cyberAuthConfirm'));
+    if (!ok) {
+      bubble.remove();
+      const div = addMessage('🛡️ ' + t('cyberRefuse'), 'assistant');
+      attachRegenerate(div);
+      return;
+    }
+  }
+  await showWorkPanel('terminal', { newTab: true, title: 'Cyber Lab' });
+  const shell = $('terminalLang').value;
+  const tab = activeWorkTab();
+  const host = intent.host || 'localhost';
+  const url = /^https?:\/\//i.test(target) ? target : 'http://' + target;
+  terminalAppend(tab, '🛡️ Cyber lab check: ' + target + ' (authorized/local)\n');
+  if (!['javascript', 'python', 'shell'].includes(shell)
+    && await ensureTerminalSession(tab, shell)) {
+    const winShell = shell === 'cmd' || shell === 'powershell' || shell === 'pwsh';
+    const cmds = winShell
+      ? ['ping -n 2 ' + host, 'curl.exe -I ' + url]
+      : ['ping -c 2 ' + host, 'curl -I --max-time 10 ' + url,
+        'command -v nmap >/dev/null && nmap -sV --top-ports 20 ' + host + ' || echo "nmap not installed — headers/ping only"'];
+    for (const cmd of cmds) {
+      await window.desktop.terminalInput({ sessionId: 'tab-' + tab.id, line: cmd });
+    }
+  }
+  bubble.remove();
+  const div = addMessage('🛡️ ' + t('cyberStarted', { target }), 'assistant');
+  attachRegenerate(div);
+}
+
+/* Mascot working indicator (v0.7.4): animated Nemo + status pill
+   naming the actual action, in the reply language. */
+function makeWorkingBubble(lang) {
+  const hint = $('emptyHint'); if (hint) hint.remove();
+  const div = document.createElement('div');
+  div.className = 'msg msg-assistant working-bubble typing';
+  div.dir = Lang.dirFor(lang || currentReplyLang);
+  const img = document.createElement('img');
+  img.className = 'working-mascot'; img.src = 'assets/icon.png'; img.alt = '';
+  const pill = document.createElement('span');
+  pill.className = 'working-pill';
+  pill.textContent = rt('workingThinking', null, lang);
+  div.append(img, pill);
+  messagesEl.appendChild(div);
+  smoothScrollToBottom();
+  return div;
+}
+function setWorkingStatus(bubble, text) {
+  if (!bubble) return;
+  const pill = bubble.querySelector('.working-pill');
+  if (pill) pill.textContent = text;
+  else bubble.textContent = text;
+  smoothScrollToBottom();
 }
 
 async function handleSend(userText, regenCtx = null) {
@@ -2769,8 +3408,7 @@ async function handleSend(userText, regenCtx = null) {
   if (spawnAgentChip(agent)) {
     addMessage(rt('managerCreated', { agent: agentName(agent, replyLang) }), 'system', null, null, replyLang);
   }
-  const bubble = renderMessage(rt('thinking'), 'assistant', null, null, replyLang);
-  bubble.classList.add('typing');
+  const bubble = makeWorkingBubble(replyLang);
   const onToken = (soFar) => {
     bubble.classList.remove('typing');
     bubble.classList.add('streaming');
@@ -2804,7 +3442,7 @@ async function handleSend(userText, regenCtx = null) {
           }
         } catch (_) {}
         if (!cap) cap = await localVisionCaption(img,
-          (pct) => { bubble.textContent = rt('visionDownloading', { pct }); });
+          (pct) => { setWorkingStatus(bubble, rt('visionDownloading', { pct })); });
         parts.push(cap ? '[Image description] ' + cap : '[Image attached — could not be described]');
       }
       if (images.length > 4) parts.push('[' + (images.length - 4) + ' more images not described]');
@@ -2848,6 +3486,24 @@ async function handleSend(userText, regenCtx = null) {
   if (!image && !videos.length
       && Experts.wantsDeepResearch(text)) {
     try { await handleDeepResearch(text, bubble, agent); }
+    finally { sending = false; syncChatControls(); }
+    return;
+  }
+  const cyberIntent = !image && !videos.length && !Intent.isHowToChat(text) ? Experts.parseCyberLabIntent(text) : null;
+  if (cyberIntent && cyberIntent.target) {
+    try { await handleCyberLab(cyberIntent, text, bubble); }
+    finally { sending = false; syncChatControls(); }
+    return;
+  }
+  const projectIntent = !image && !videos.length && !Intent.isHowToChat(text)
+    ? Projects.parseProjectIntent(text) : null;
+  if (projectIntent) {
+    try { await handleProjectBuild(projectIntent, text, bubble, agent); }
+    finally { sending = false; syncChatControls(); }
+    return;
+  }
+  if (!image && !videos.length && Experts.wantsRun(text) && !Intent.isHowToChat(text)) {
+    try { await handleRunCodeIntent(text, bubble); }
     finally { sending = false; syncChatControls(); }
     return;
   }
@@ -2937,7 +3593,7 @@ async function handleSend(userText, regenCtx = null) {
        stays the input language (currentReplyLang untouched). */
     if (!image && !videos.length && Intent.shouldClassify(text,
         { hasImage: !!lastImageInChat, hasVideo: !!lastVideoInChat })) {
-      bubble.textContent = rt('thinking');
+      setWorkingStatus(bubble, rt('thinking'));
       const classified = await classifyWithBrain(text).catch(() => null);
       if (classified && classified.intent !== 'chat') {
         const prompt = classified.subject || text;
@@ -3013,14 +3669,14 @@ async function handleSend(userText, regenCtx = null) {
       if (!navigator.onLine) {
         meta = { sources: [], confidence: 'unverified' };
       } else {
-        bubble.textContent = rt('searchingSources');
+        setWorkingStatus(bubble, rt('searchingSources'));
         try {
           sources = (window.desktop && window.desktop.searchSources)
             ? await window.desktop.searchSources(text)
             : await Search.searchSources(text, { fetchFn: (u, o) => fetch(u, o), timeoutMs: 7000 });
         } catch (_) { sources = []; }
         meta = { sources, confidence: Search.confidenceFor(sources).level };
-        bubble.textContent = rt('thinking');
+        setWorkingStatus(bubble, rt('thinking'));
       }
     }
     if (agent.id === 'device' && !image) {
@@ -3033,7 +3689,7 @@ async function handleSend(userText, regenCtx = null) {
         /* Guaranteed local floor: on-device caption, then answer
            from the caption only. Never «no vision» after setup. */
         reply = await localCaptionReply(image, text, agent,
-          (pct) => { bubble.textContent = rt('visionDownloading', { pct }); })
+          (pct) => { setWorkingStatus(bubble, rt('visionDownloading', { pct })); })
           || rt('visionNoModel');
         pendingProviderDetail = lastVisionDiag;
       } else if (!queue.length && !image) {
@@ -3054,7 +3710,7 @@ async function handleSend(userText, regenCtx = null) {
           if (!image) throw err;
           const failed = (err.attempts || []).find((a) => !a.ok);
           reply = await localCaptionReply(image, text, agent,
-            (pct) => { bubble.textContent = rt('visionDownloading', { pct }); })
+            (pct) => { setWorkingStatus(bubble, rt('visionDownloading', { pct })); })
             || rt('visionFailed', {
               name: failed ? failed.name : 'Vision',
               reason: attemptReasonText(failed),
@@ -3078,7 +3734,7 @@ async function handleSend(userText, regenCtx = null) {
           reply: result.text,
           agentId: agent.id,
           retryFn: async () => {
-            bubble.textContent = rt('thinking');
+            setWorkingStatus(bubble, rt('thinking'));
             retryResult = await askBrain(agent, text, visionImage, priorHistory, onToken,
               window.NemoSearch.buildSourceContext(sources), true,
               image ? visionQueue : null, replyLang, tinyImage,
@@ -3101,7 +3757,7 @@ async function handleSend(userText, regenCtx = null) {
             && agent.id !== 'code';
           if (langDrift || Regen.isNearIdentical(reply, regenCtx.previousReply)) {
             try {
-              bubble.textContent = rt('thinking');
+              setWorkingStatus(bubble, rt('thinking'));
               const again = await askBrain(agent, text, visionImage, priorHistory, onToken,
                 window.NemoSearch.buildSourceContext(sources), false,
                 image ? visionQueue : null, replyLang, tinyImage,
@@ -4350,6 +5006,8 @@ function displayChatTitle(chat) {
 function renderChatsList() {
   const saved = chatState.chats.filter((c) => c.messages.length > 0);
   $('chatsCount').textContent = String(saved.length);
+  const trash = $('deleteAllChatsBtn');
+  if (trash) trash.disabled = !saved.length || sending;
   const list = $('chatsList');
   list.innerHTML = '';
   if (!saved.length) {
@@ -4502,6 +5160,21 @@ function deleteSavedChat(id) {
   renderActiveChat();
 }
 
+function deleteAllSavedChats() {
+  if (sending) return;
+  const saved = chatState.chats.filter((c) => c.messages.length > 0);
+  if (!saved.length) return;
+  const pinned = saved.filter((c) => c.pinned).length;
+  if (!window.confirm(t('deleteAllConfirm', { count: saved.length, pinned }))) return;
+  const result = Chats.deleteAllChats(chatState);
+  activeChat = result.fresh;
+  persistChats();
+  renderActiveChat();
+  setChatsPanelOpen(false);
+  inputEl.focus();
+  if (typeof showToast === 'function') showToast(t('deletedAllChats'));
+}
+$('deleteAllChatsBtn').addEventListener('click', deleteAllSavedChats);
 $('newChatBtn').addEventListener('click', startNewChat);
 $('chatsToggle').addEventListener('click', () => {
   if (sending) return;

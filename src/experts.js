@@ -22,7 +22,16 @@
       persona: 'You are Nemo\'s NLP expert: tokenization, embeddings, transformers, BERT/GPT, Arabic NLP, sentiment, NER, summarization, RAG, speech and text pipelines, Hugging Face.' + COMMON,
       keywords: ['nlp', 'natural language processing', 'معالجه لغات طبيعيه', 'معالجة اللغات', 'tokenization', 'embeddings', 'bert', 'hugging face', 'تحليل مشاعر', 'sentiment analysis', 'named entity', 'rag', 'text classification', 'تصنيف نصوص'] },
     { id: 'cyber', nameKey: 'agentCyber',
-      persona: 'You are Nemo\'s Cybersecurity expert, DEFENSIVE and ethical only: secure coding, OWASP, authentication, encryption, network security, CTF learning, pentesting ONLY on systems the user owns or is authorized to test, incident response, hardening. Refuse help attacking others, malware, credential theft, or bypassing access controls; offer the defensive alternative.' + COMMON,
+      persona: 'You are Nemo\'s Cybersecurity / ethical hacking expert at maximum depth: '
+        + 'pentest methodology (PTES, OWASP WSTG, NIST SP 800-115), reconnaissance, vulnerability '
+        + 'scanning and assessment, web/API/network/cloud security, secure coding, cryptography, '
+        + 'forensics, incident response, hardening (CIS benchmarks), CTF coaching, lab setup '
+        + '(DVWA, Juice Shop, Metasploitable, TryHackMe/HackTheBox style). AUTHORIZATION FIRST: '
+        + 'before any active testing, confirm the target is the user\'s own system, a local/lab '
+        + 'target, or explicitly authorized in writing; if not, refuse the attack and offer the '
+        + 'defensive/lab alternative. Never help attack others, steal credentials, deploy malware, '
+        + 'or bypass access controls. Prefer safe, non-destructive checks and explain risk + fix '
+        + 'for every finding.' + COMMON,
       keywords: ['cybersecurity', 'امن سيبراني', 'أمن سيبراني', 'hacking', 'هاكينج', 'اختراق','اخترق','هكر', 'penetration testing', 'pentest', 'owasp', 'xss', 'sql injection', 'تشفير', 'encryption', 'ctf', 'vulnerability', 'ثغره', 'ثغرة', 'malware', 'فيروسات', 'network security', 'امن الشبكات'] },
     { id: 'frontend', nameKey: 'agentFrontend',
       persona: 'You are Nemo\'s Frontend expert: HTML/CSS/JavaScript/TypeScript, React/Vue/Angular, responsive and Arabic RTL, accessibility, performance, browser APIs, UI/UX implementation.' + COMMON,
@@ -60,8 +69,12 @@
     return null;
   }
   function wantsRun(text) {
-    return /(شغل|شغّل|نفذ|جرّب|جرب|اختبر)\s*(الكود|ده|هذا)?|run (the |this )?code|execute (the |this )?code|test (the |this )?code/i
-      .test(String(text || ''));
+    const t = String(text || '');
+    if (/```/.test(t) && /(رن|شغل|شغّل|نفذ|نفّذ|جرب|جرّب|اختبر|run|execute|test|run it)/i.test(t)) return true;
+    return /(رن|رنّ|شغل|شغّل|نفذ|نفّذ|جرّب|جرب|اختبر|شغله|نفذه|رنه)\s*(انت\s*)?(الكود|ده|هذا|الكود ده)?(\s+(ده|هذا|اللي فوق|اللي كتبته|بسرعة|دلوقتي|حالا|حالاً|من فضلك|لو سمحت|يا نيمو))*\s*[.!؟?]*$/i.test(t.trim())
+      || /^(run|execute|test)(\s+(the|this|it))?(\s+code)?\s*[.!?]*$/i.test(t.trim())
+      || /(run|execute|test) (the |this )?code/i.test(t)
+      || /(lance|exécute|execute|prueba|ejecuta|ausführen|führe|esegui|çalıştır|запусти|実行|运行|실행)/i.test(t) && /(code|código|โค้ด|コード|代码|코드|الكود)/i.test(t);
   }
   function wantsExplicitTool(text) {
     return /(قص|اقص|مونتاج|ترجم|حول|خليها|خليه|عدل|trim|merge|convert|edit|style|cartoon|كرتون|انمي|ليجو)/i
@@ -82,10 +95,62 @@
     if (expert) helpers.push({ id: expert.id, task: 'Domain expert analysis' });
     if (/كود|code|برمج/i.test(t)) helpers.push({ id: 'code', task: 'Write and test code' });
     if (/لخص|summary|summarize/i.test(t)) helpers.push({ id: 'summarize', task: 'Summarize findings' });
-    return helpers.slice(0, 5); // cap: spawn only needed, never 200 running
+    for (const spec of SPECIALTIES) {
+      if (t.toLowerCase().includes(spec) && !helpers.some((h) => h.id === spec)) {
+        helpers.push({ id: spec, task: 'Specialist analysis: ' + spec });
+      }
+    }
+    // Unlimited-on-demand registry: no total cap on helpers that can
+    // be spawned over a task; resource cap is PARALLELISM (queue
+    // below), not count. Honest: not a billion at once.
+    return helpers;
+  }
+  /* Run any number of helper tasks with a parallel resource cap;
+     the rest queue. Returns results in order. */
+  async function runHelperQueue(tasks, worker, parallel = 5) {
+    const results = new Array(tasks.length);
+    let next = 0;
+    async function lane() {
+      while (next < tasks.length) {
+        const i = next; next += 1;
+        results[i] = await worker(tasks[i], i);
+      }
+    }
+    await Promise.all(Array.from(
+      { length: Math.max(1, Math.min(parallel, tasks.length)) }, lane));
+    return results;
+  }
+  /* Cyber lab intent: scan/check a target. Local/private targets
+     are lab-safe; anything else needs explicit authorization. */
+  function parseCyberLabIntent(text) {
+    const t = String(text || '');
+    if (!/(افحص|فحص|scan|اختبر الاختراق|pentest|vuln|ثغرات|nmap)/i.test(t)) return null;
+    const m = t.match(/(https?:\/\/[^\s]+|(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?|localhost(?::\d+)?|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?)/i);
+    if (!m) return { target: '', local: true, loopback: true };
+    /* Shell-injection guard (v0.7.4 review): the target is typed
+       into a real terminal, so only a strict host[:port][/path]
+       shape survives — ; $() ` | & quotes etc. are stripped by
+       rejecting anything that does not parse cleanly. */
+    let raw = m[1].replace(/[.,،؛]+$/, '');
+    let parsed;
+    try { parsed = new URL(/^https?:\/\//i.test(raw) ? raw : 'http://' + raw); }
+    catch (_) { return { target: '', local: true, loopback: true }; }
+    const host = parsed.hostname.toLowerCase();
+    if (!/^(localhost|[a-z0-9-]+(\.[a-z0-9-]+)*|(?:\d{1,3}\.){3}\d{1,3})$/.test(host)) {
+      return { target: '', local: true, loopback: true };
+    }
+    const port = parsed.port ? ':' + parsed.port : '';
+    const pathPart = /^\/[A-Za-z0-9._~%/-]*$/.test(parsed.pathname) ? parsed.pathname : '/';
+    const target = (/^https?:\/\//i.test(raw) ? parsed.protocol + '//' : '') + host + port
+      + (pathPart === '/' ? '' : pathPart);
+    const loopback = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+    const local = loopback
+      || /^192\.168\./.test(host) || /^10\./.test(host)
+      || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || host.endsWith('.local');
+    return { target, host, local, loopback };
   }
   function wantsDeepResearch(text) {
     return /(ابحث بعمق|بحث شامل|بحث عميق|deep research|research thoroughly)/i.test(String(text || ''));
   }
-  return { EXPERTS, SPECIALTIES, planHelpers, wantsDeepResearch, routeExpert, extractCodeBlocks, runnableLang, wantsRun, wantsExplicitTool };
+  return { EXPERTS, SPECIALTIES, planHelpers, runHelperQueue, parseCyberLabIntent, wantsDeepResearch, routeExpert, extractCodeBlocks, runnableLang, wantsRun, wantsExplicitTool };
 });

@@ -129,8 +129,7 @@ const appAudited = app
   .replace(/'محادثة جديدة'/g, "''");
 assert.ok(!/[\u0600-\u06FF]/.test(appAudited),
   'no Arabic UI literals left in app.js (comments/sentinel/keywords only)');
-assert.ok(html.includes('<span class="agents-label" data-i18n="agentsLabel">'),
-  'agents-label span wired to agentsLabel');
+assert.ok(!html.includes('agents-bar'), 'agents row removed (v0.7.4)');
 assert.ok(html.includes('data-i18n="headerTagline"'), 'header tagline wired');
 /* v0.5.1 (Ahmed): demoReply follows the REPLY (input) language,
    not the app UI language. */
