@@ -5103,7 +5103,7 @@ micBtn.addEventListener('click', () => {
   if (!selection.engine) {
     /* Never record-and-lose: explain first, open Settings. */
     renderMessage(t(VOICE_ERROR_KEYS[selection.code] || 'voiceErrorUnknown'), 'system');
-    if ($('settings').classList.contains('hidden')) $('settingsBtn').click();
+    if ($('settings').classList.contains('hidden')) toggleSettingsPanel();
     return;
   }
   if (selection.engine === 'webspeech') startWebSpeech(settings.micLanguage);
@@ -5308,7 +5308,7 @@ document.querySelectorAll('[data-settings-tab]').forEach((tab) => {
 });
 showSettingsSection('language');
 
-$('settingsBtn').addEventListener('click', () => {
+function toggleSettingsPanel() {
   const s = loadSettings();
   draftBrains = JSON.parse(JSON.stringify(s.brains));
   renderBrains();
@@ -5316,7 +5316,7 @@ $('settingsBtn').addEventListener('click', () => {
   const nowHidden = $('settings').classList.toggle('hidden');
   document.body.classList.toggle('settings-open', !nowHidden);
   if (!nowHidden) { setChatsPanelOpen(false); if (typeof workPanelOpen !== 'undefined' && workPanelOpen) setWorkPanelOpen(false); }
-});
+}
 $('saveSettings').addEventListener('click', () => {
   const s = loadSettings();
   s.brains = draftBrains.filter((b) => b.baseUrl || b.model || b.apiKey);
@@ -5719,6 +5719,12 @@ if ($('splitDivider')) {
 }
 $('deleteAllChatsBtn').addEventListener('click', deleteAllSavedChats);
 $('newChatBtn').addEventListener('click', () => { closeHamburgerMenu(); startNewChat(); });
+/* v0.7.8 (Ahmed): small settings gear beside «محادثة جديدة» in the
+   sidebar row; opens the settings panel (the only gear; header gear removed). */
+if ($('sidebarSettingsBtn')) $('sidebarSettingsBtn').addEventListener('click', () => {
+  closeHamburgerMenu();
+  if ($('settings').classList.contains('hidden')) toggleSettingsPanel();
+});
 $('chatsToggle').addEventListener('click', (e) => {
   e.stopPropagation();
   if (sending) return;

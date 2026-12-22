@@ -1173,3 +1173,17 @@ body.split-dragging iframe,body.split-dragging webview{pointer-events:none}
 .working-overlay .working-mascot{width:36px;height:36px;object-position:50% 16%}
 .working-laptop{height:15px}
 .working-laptop-screen{bottom:3px;height:13px}
+
+/* v0.7.8 (Ahmed): «محادثة جديدة» slightly narrower with a small
+   settings gear beside it in the same sidebar row. */
+.hamburger-new-row{display:flex;align-items:stretch;gap:8px;width:100%}
+.hamburger-new-row .hamburger-new{flex:1 1 auto;width:auto;min-width:0;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hamburger-settings{flex:none;width:44px;display:flex;align-items:center;
+  justify-content:center;border:1px solid rgba(167,139,250,.45);
+  border-radius:10px;background:rgba(124,92,255,.14);color:#d8ccff;
+  cursor:pointer;transition:background .15s,color .15s,border-color .15s}
+.hamburger-settings:hover{background:rgba(124,92,255,.32);color:#fff;
+  border-color:rgba(167,139,250,.8)}
+.hamburger-settings:focus-visible{outline:2px solid var(--accent-2,#2dd4bf);
+  outline-offset:2px}
