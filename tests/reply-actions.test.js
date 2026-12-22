@@ -59,7 +59,7 @@ assert.ok(css.includes('.working-bubble{position:static'), 'working bubble stays
 assert.ok(!app.includes('else bubble.textContent = text;'), 'status never overwrites reply');
 assert.ok(app.includes("overlay.id = 'nemoWorkingOverlay'"), 'separate working overlay');
 assert.ok(app.includes("laptop.className = 'working-laptop'"), 'Nemo laptop scene');
-assert.ok(css.includes('.working-overlay{position:fixed;inset-inline:0;margin-inline:auto;top:76px'), 'indicator top center');
+assert.ok(css.includes('.working-overlay{position:fixed;inset-inline:0;margin-inline:auto;top:70px'), 'indicator top center');
 assert.ok(css.includes('.working-overlay.leaving{opacity:0'), 'indicator fades out');
 assert.ok(css.includes('.working-overlay.leaving .working-mascot'), 'animation stops before fade');
 assert.ok(app.includes("setTimeout(() => overlay.remove(), 340)"), 'indicator disappears after fade');
@@ -67,5 +67,13 @@ assert.ok(app.includes('pill.textContent = `\\u2066Nemo\\u2069 · ${text}`'), 'p
 ok(true, 'greeting in message list; animated laptop indicator top center fades out');
 
 assert.ok(app.includes("menu.getBoundingClientRect().top < listTop + 8") && css.includes('.reply-more-menu.open-down'), 'more menu flips down, Share never clipped');
-assert.ok(css.includes('border-radius:999px;padding:5px 14px'), 'status is a real pill');
+assert.ok(css.includes('border-radius:999px;padding:2px 10px'), 'status is a real pill');
 console.log(`reply-actions.test.js: ${n} checks passed`);
+
+assert.ok(css.includes('.working-scene{position:relative;width:52px;height:41px'), 'v0.7.7 compact scene');
+assert.ok(css.includes('width:35px;height:35px;z-index:2'), 'v0.7.7 compact mascot');
+assert.ok(css.includes('font-size:11.5px;font-weight:700'), 'v0.7.7 compact pill');
+
+assert.ok(css.includes('#workPanelBtn{margin-inline-start:auto}'), 'panel icon far side, hamburger stays (ar left / en right)');
+assert.ok(css.includes('.working-overlay{top:138px'), 'overlay below header, no Connected clipping');
+assert.ok(css.includes('.msg.working-bubble{display:none}'), 'single working indicator');
