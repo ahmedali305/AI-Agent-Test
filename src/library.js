@@ -103,7 +103,7 @@
       prompts: prompts || [],
       settings: {
         mode: (settings && settings.mode) || 'auto',
-        searchEnabled: !settings || settings.searchEnabled !== false,
+        searchEnabled: true, // v0.6.2: source search always on, no toggle
         micLanguage: settings && /^[a-z]{2,3}$/.test(settings.micLanguage || '')
           ? settings.micLanguage : 'auto',
         micEngine: ['auto', 'local', 'cloud'].includes(settings && settings.micEngine)

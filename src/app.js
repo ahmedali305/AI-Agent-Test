@@ -20,6 +20,7 @@ const Video = window.NemoVideo;
 const I18n = window.NemoI18n;
 const Lang = window.NemoLang;
 const Regen = window.NemoRegen;
+const Intent = window.NemoIntent;
 /* Reply language (v0.5.1, Ahmed): every RESULT follows the language
    he typed/spoke in, independent of app UI language. rt() = result
    strings in the reply language; t() = UI chrome in app language.
@@ -213,7 +214,10 @@ function loadSettings() {
     saveSettings(s);
   }
   if (!s.mode) s.mode = 'auto';
-  if (s.searchEnabled === undefined) s.searchEnabled = true;
+  /* v0.6.2 (Ahmed): source search is ALWAYS ON — no toggle anywhere.
+     A previously saved OFF (or an imported OFF) is migrated to ON and
+     persisted, so existing users get search back after updating. */
+  if (s.searchEnabled !== true) { s.searchEnabled = true; saveSettings(s); }
   s.micLanguage = window.NemoVoice.normalizeLanguage(s.micLanguage);
   s.micEngine = window.NemoVoice.normalizeMicEngine(s.micEngine);
   s.micQuality = window.NemoVoice.normalizeMicQuality(s.micQuality);
@@ -609,6 +613,37 @@ async function askBrain(agent, userText, imageDataUrl, priorHistory, onToken, so
     },
   });
   return result; // caller renders fallback note + finalizes the bubble
+}
+
+/* Hybrid NLP intent (v0.6.2): brain classifier for ambiguous
+   media-ish messages the deterministic rules could not decide.
+   Temperature 0, strict JSON (intent.js validates), hard ~4s cap
+   (per-request abort + overall race in classifyIntent), configured
+   brains in normal order (cloud first, local Ollama fallback; a
+   default local Ollama is tried when nothing is configured and the
+   mode allows local). Any failure returns null -> normal chat. */
+async function classifyWithBrain(text) {
+  const s = loadSettings();
+  let brains = s.brains;
+  if (!selectBrains(brains, s.mode, navigator.onLine).length && s.mode !== 'cloud') {
+    brains = [...brains, { name: 'Ollama (local)', kind: 'local',
+      baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b' }];
+  }
+  if (!selectBrains(brains, s.mode, navigator.onLine).length) return null;
+  return Intent.classifyIntent(text, {
+    timeoutMs: Intent.DEFAULT_TIMEOUT_MS,
+    askFn: async (messages) => {
+      const result = await askWithFallback({
+        brains, mode: s.mode, online: navigator.onLine,
+        stream: false, onToken: null,
+        fetchFn: (url, opts) => fetch(url,
+          { ...opts, signal: AbortSignal.timeout(Intent.DEFAULT_TIMEOUT_MS) }),
+        buildBody: (brain) => ({ model: brain.model, temperature: 0,
+          max_tokens: 200, messages }),
+      });
+      return result.text;
+    },
+  });
 }
 
 function demoReply(lang) {
@@ -1900,16 +1935,67 @@ async function handleSend(userText, regenCtx = null) {
   let pendingProviderDetail = null;
   try {
     let reply;
-    const vidIntent = Video.detectVideoIntent(text, { hasVideo: !!(videos.length || (lastVideoInChat && lastMediaKind === 'video')) });
+    /* Anti-hijack ahead of the rules layer (v0.6.2 review round
+       2): non-initial how-to/explain («قولي ازاي اعمل فيديو كلب»,
+       "tell me how to make a video…", «اشرح ازاي اعمل صورة كلب»)
+       is answered as chat, never generated. The detect functions
+       port the same guard; this shared Intent.isHowToChat check
+       is defense-in-depth. Only generate/websearch intents are
+       suppressed — attached-media tools (describe/style/edit)
+       and «اعمل لي / make me…» requests are unaffected. */
+    const howToChat = Intent.isHowToChat(text);
+    let vidIntent = Video.detectVideoIntent(text, { hasVideo: !!(videos.length || (lastVideoInChat && lastMediaKind === 'video')) });
+    if (howToChat && vidIntent
+        && (vidIntent.type === 'generate' || vidIntent.type === 'websearch')) vidIntent = null;
     if (vidIntent) {
       await handleVideoTool(vidIntent, text, bubble, agent,
         { videos: videos.length ? videos : (lastVideoInChat && lastMediaKind === 'video' ? [lastVideoInChat] : []), audio, webIndex: regenCtx ? (regenCtx.webIndex || 0) : 0 });
       return;
     }
-    const imgIntent = ImageGen.detectImageIntent(text, { hasImage: !!(image || lastImageInChat) });
+    let imgIntent = ImageGen.detectImageIntent(text, { hasImage: !!(image || lastImageInChat) });
+    if (howToChat && imgIntent
+        && (imgIntent.type === 'generate' || imgIntent.type === 'websearch')) imgIntent = null;
     if (imgIntent && !(imgIntent.type === 'generate' && image)) {
       await handleImageTool(imgIntent, text, image || lastImageInChat, bubble, agent, images, regenCtx ? (regenCtx.webIndex || 0) : 0);
       return;
+    }
+    /* Hybrid NLP intent (v0.6.2): rules above already decided the
+       clear cases instantly. Only an ambiguous media-ish message
+       (garbled verb/noun, «نفسي اشوف كلبي بينط في مقطع»...) reaches
+       the brain classifier, capped at ~4s; chat/timeout/malformed
+       falls through to normal handling below. Attached media is
+       excluded — the rules + vision path own those. Reply language
+       stays the input language (currentReplyLang untouched). */
+    if (!image && !videos.length && Intent.shouldClassify(text,
+        { hasImage: !!lastImageInChat, hasVideo: !!lastVideoInChat })) {
+      bubble.textContent = rt('thinking');
+      const classified = await classifyWithBrain(text).catch(() => null);
+      if (classified && classified.intent !== 'chat') {
+        const prompt = classified.subject || text;
+        const videoCtx = { videos: (lastVideoInChat && lastMediaKind === 'video')
+          ? [lastVideoInChat] : [], audio, webIndex: 0 };
+        if (classified.intent === 'video_generate' || classified.intent === 'web_video'
+            || (classified.intent === 'video_edit' && (classified.style || videoCtx.videos.length))
+            || (classified.intent === 'style' && lastMediaKind === 'video' && lastVideoInChat)) {
+          const intent = classified.intent === 'web_video'
+            ? { type: 'websearch', query: prompt }
+            : classified.intent === 'video_generate'
+              ? { type: 'generate', prompt,
+                  duration: classified.duration ?? Video.parseDurationSeconds(text) }
+              : { type: 'style', prompt: text };
+          await handleVideoTool(intent, text, bubble, agent, videoCtx);
+          return;
+        }
+        if (classified.intent !== 'video_edit') {
+          const intent = classified.intent === 'web_image'
+            ? { type: 'websearch', query: prompt }
+            : (classified.intent === 'image_edit' || classified.intent === 'style')
+              ? { type: 'edit', prompt: text, contextual: true, style: classified.style }
+              : { type: 'generate', prompt };
+          await handleImageTool(intent, text, lastImageInChat, bubble, agent, images, 0);
+          return;
+        }
+      }
     }
     /* Explicit memory / prompt commands — handled locally, no brain. */
     const remember = Library.parseRememberCommand(text);
@@ -1949,9 +2035,11 @@ async function handleSend(userText, regenCtx = null) {
       finalizeAssistant(bubble, identity.text);
       return;
     }
-    /* Web search + sources for factual questions (toggleable). */
+    /* Web search + sources for factual questions — always on
+       (v0.6.2, no toggle); needsSearch still skips greetings/code/
+       device questions that need no verification. */
     const Search = window.NemoSearch;
-    if (!image && loadSettings().searchEnabled !== false && Search.needsSearch(text, agent.id)) {
+    if (!image && Search.needsSearch(text, agent.id)) {
       if (!navigator.onLine) {
         meta = { sources: [], confidence: 'unverified' };
       } else {
@@ -3102,17 +3190,6 @@ window.addEventListener('online', () => { syncNetStatus(); renderMessage(t('netB
 window.addEventListener('offline', () => { syncNetStatus(); renderMessage(t('netGone'), 'system'); });
 syncModeSelect();
 syncNetStatus();
-function syncSearchToggle() {
-  $('searchToggle').setAttribute('aria-pressed', String(loadSettings().searchEnabled !== false));
-}
-$('searchToggle').addEventListener('click', () => {
-  const s = loadSettings();
-  s.searchEnabled = s.searchEnabled === false ? true : false;
-  saveSettings(s);
-  syncSearchToggle();
-  renderMessage(s.searchEnabled ? t('searchOn') : t('searchOff'), 'system');
-});
-syncSearchToggle();
 
 /* Collapse to floating avatar orb / close / drag window */
 async function setCollapsed(collapsed) {
@@ -3402,7 +3479,7 @@ $('importInput').addEventListener('change', async (e) => {
   const s = loadSettings();
   if (data.settings) {
     if (data.settings.mode) s.mode = data.settings.mode;
-    if (data.settings.searchEnabled !== undefined) s.searchEnabled = data.settings.searchEnabled;
+    s.searchEnabled = true; // v0.6.2: always on, imported OFF ignored
     if (data.settings.micLanguage !== undefined) s.micLanguage = Voice.normalizeLanguage(data.settings.micLanguage);
     if (data.settings.micEngine !== undefined) s.micEngine = Voice.normalizeMicEngine(data.settings.micEngine);
     if (data.settings.micQuality !== undefined) s.micQuality = Voice.normalizeMicQuality(data.settings.micQuality);
@@ -3414,7 +3491,7 @@ $('importInput').addEventListener('change', async (e) => {
       }
     }
     saveSettings(s);
-    syncModeSelect(); syncSearchToggle(); syncMicSettings(); applyAppLanguage(s.appLanguage);
+    syncModeSelect(); syncMicSettings(); applyAppLanguage(s.appLanguage);
   }
   persistChats(); persistLibrary(); renderActiveChat();
   renderMessage(t('importDone', { chats: chatsMerge.added + chatsMerge.updated, memories: memMerge.added + memMerge.updated, prompts: promptMerge.added + promptMerge.updated }), 'system');

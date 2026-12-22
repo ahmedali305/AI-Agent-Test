@@ -32,6 +32,33 @@ assert.strictEqual(Video.detectVideoIntent('고양이 동영상 만들어').type
 assert.strictEqual(Video.detectVideoIntent('ازاي اعمل فيديو؟'), null);
 pass('generate intent matrix');
 
+// v0.6.2 fuzzy create verbs + spelled durations (Ahmed live exact phrase:
+// voice typo «تنشق» for «تنشئ» got a text reply, no video generated)
+i = Video.detectVideoIntent('تعرف تنشق لي في فيديو كلبي بيمشي أو كلبي بينط حاجز تمام خمس ثواني');
+assert.strictEqual(i && i.type, 'generate', 'exact Ahmed phrase -> video generate');
+assert.strictEqual(i.duration, 5, 'خمس ثواني = 5s');
+for (const t of ['تنشئ لي فيديو كلب', 'انشق فيديو قطه عشر ثواني',
+  'تنشأ لي فيديو بحر', 'انشئ فيديو كلب خمسة ثواني',
+  'creat a video of a dog five seconds', 'genrate a video of a cat',
+  'crée une vidéo de cinq secondes']) {
+  assert.strictEqual(Video.detectVideoIntent(t).type, 'generate', t);
+}
+assert.strictEqual(Video.detectVideoIntent('انشق فيديو قطه عشر ثواني').duration, 10);
+assert.strictEqual(Video.detectVideoIntent('creat a video of a dog five seconds').duration, 5);
+assert.strictEqual(Video.parseDurationSeconds('ثانيتين'), 2);
+assert.strictEqual(Video.parseDurationSeconds('خمس دقايق'), 300);
+assert.strictEqual(Video.parseDurationSeconds('diez segundos'), 10);
+// anti-hijack: questions / meaning / describe stay non-generate
+assert.strictEqual(Video.detectVideoIntent('ازاي اعمل فيديو؟'), null);
+assert.strictEqual(Video.detectVideoIntent('ايه معنى كلمة فيديو؟'), null);
+assert.strictEqual(Video.detectVideoIntent('اشرح لي الفيديو ده').type, 'describe');
+assert.strictEqual(
+  Video.detectVideoIntent('نفسي اشوف كلبي وهو بينط فوق سور في مقطع قصير خمس ثواني',
+    { hasVideo: true }), null, 'قصير (short) is not قص (trim)');
+assert.strictEqual(Video.detectVideoIntent('قص الفيديو من 2 ل 5 ثواني',
+  { hasVideo: true }).type, 'trim', 'real trim still works');
+pass('v0.6.2 fuzzy create verb + spelled duration');
+
 // Web search distinct from generate
 i = Video.detectVideoIntent('هات فيديو برج إيفل من النت');
 assert.strictEqual(i.type, 'websearch'); assert.ok(i.query.includes('برج'));

@@ -46,6 +46,78 @@
      text refusal. Questions (how/comment/como...) excluded. */
   const IMAGE_NOUN = /(صوره|وره|سوره|صورا|رسمه|لوحه|\bimage\b|\bpicture\b|\bphoto\b|\bdrawing\b|\billustration\b|\bdessin\b|\bimagen\b|\bdibujo\b|\bbild\b|\bzeichnung\b|\bimmagine\b|\bdisegno\b|\bresim\b|\bgoruntu\b|картинк|изображени|рисунок|画像|絵|图片|图像|이미지|그림|\bimagem\b|\bafbeelding\b|\bgambar\b|तस्वीर|छवि)/i;
   const IMPERATIVE = /(انشي|اعمل|ارسم|صمم|ولد|هات|اصنع|جيب|\bdraw\b|\bcreate\b|\bgenerate\b|\bmake\b|\bpaint\b|\brender\b|\bdesign\b|\bdessine\b|\bcree\b|\bgenere\b|\bfais\b|\bdibuja\b|\bcrea\b|\bgenera\b|\bhaz\b|\bzeichne\b|\berstelle\b|\bgeneriere\b|\bmale\b|\bdisegna\b|\bfai\b|olustur|\bciz\b|нарисуй|создай|сгенерируй|描いて|作って|生成|画|绘制|그려|만들어|생성|\bcria\b|\bdesenha\b|\bgera\b|\bmaak\b|\bteken\b|\bbuat\b|बनाओ)/i;
+
+  /* Fuzzy create verbs (v0.6.2, Ahmed live voice typo: «تعرف تنشق
+     لي في فيديو كلبي بيمشي... خمس ثواني» got a text reply, no
+     video). Voice transcription mangles «تنشئ» into تنشق/انشق/تنشأ
+     and Latin verbs into creat/genrate. A token within Damerau
+     edit-distance 1 of a canonical create verb (same first letter,
+     length >= 4) counts as that verb — but ONLY as a fallback next
+     to a media noun, so ordinary chat is never hijacked. */
+  const CREATE_VERBS = [
+    'انشي', 'تنشي', 'انشا', 'تنشا', 'اعمل', 'اصنع', 'ارسم', 'صمم',
+    'ولد', 'اخلق', 'create', 'generate', 'make', 'draw', 'paint',
+    'design', 'render', 'produce', 'cree', 'genere', 'dessine',
+    'crea', 'genera', 'dibuja', 'erstelle', 'generiere', 'zeichne',
+    'disegna', 'olustur', 'cria', 'desenha', 'gera', 'maak', 'teken',
+    'buat', 'создай', 'сгенерируй', 'сделай', 'нарисуй',
+  ];
+  function editDistance1(a, b) {
+    if (a === b) return true;
+    const la = a.length; const lb = b.length;
+    if (Math.abs(la - lb) > 1) return false;
+    if (la === lb) {
+      const diff = [];
+      for (let i = 0; i < la; i += 1) if (a[i] !== b[i]) diff.push(i);
+      if (diff.length === 1) return true;
+      return diff.length === 2 && diff[1] === diff[0] + 1
+        && a[diff[0]] === b[diff[1]] && a[diff[1]] === b[diff[0]];
+    }
+    const [short, long] = la < lb ? [a, b] : [b, a];
+    let i = 0; let j = 0; let skipped = false;
+    while (i < short.length && j < long.length) {
+      if (short[i] === long[j]) { i += 1; j += 1; }
+      else if (!skipped) { skipped = true; j += 1; }
+      else return false;
+    }
+    return true;
+  }
+  function isFuzzyCreateVerb(token, typoOnly = false) {
+    let tok = String(token || '').replace(/[^\p{L}\p{N}]/gu, '');
+    /* Exact membership BEFORE stripping a leading و/ف conjunction
+       (same fix as intent.js B1: a canonical starting with و/ف must
+       not be mangled by the strip before it is checked). */
+    if (CREATE_VERBS.includes(tok)) return !typoOnly;
+    const bare = (tok.length > 4 && (tok[0] === 'و' || tok[0] === 'ف'))
+      ? tok.slice(1) : tok;
+    if (CREATE_VERBS.includes(bare)) return !typoOnly;
+    return [tok, bare].some((c) => c.length >= 4
+      && CREATE_VERBS.some((v) => v[0] === c[0] && editDistance1(c, v)));
+  }
+  function hasFuzzyCreateVerb(normalizedText) {
+    return String(normalizedText || '').split(/\s+/).some(isFuzzyCreateVerb);
+  }
+  /* Deterministic anti-hijack (v0.6.2 review round 2), ported
+     from intent.js isHowToChat — standalone module, regexes
+     duplicated like CREATE_VERBS above. Round 1 guarded only
+     initial how-to + the classifier gate, so «اشرح ازاي اعمل
+     صورة كلب» / "explain how to create an image…" generated
+     instead of answering as chat. 'strong' (how-to phrase
+     anywhere) is always chat; 'explain' (اشرح/explain…) is chat
+     unless it targets an attached image (tools/style edits),
+     and never generates/searches. «ارسم لي / draw me…» exempt.
+     Input is normalized text (not lowercased here — /i flags). */
+  const HOWTO_START_RE = /^[¿¡\s]*(?:(?:how|what|comment|como|wie|come|nasil|как)\b|(?:ازاي|كيف|ايه)(?:\s|$))/i;
+  const HOWTO_PHRASE_RE = /(\bhow to\b|\bcomment (?:faire|creer)\b|\bcomo (?:hacer|crear)\b|\bwie man\b|\bcome (?:fare|creare)\b|\bnasil yapilir\b|как (?:сделать|создать)|(?:ازاي|كيف)\s+(?:اعمل|اصنع|انشي|ارسم|اصمم|اخلق))/i;
+  const EXPLAIN_START_RE = /^[¿¡\s]*(?:(?:اشرح|علمني|عرفني)(?:\s|$)|(?:explain|describe|teach me|explique|explica|erklar\w*|spiega|anlat|объясни|説明|解释|설명)\b)/i;
+  const MAKE_ME_RE = /(اعمل لي|ارسم لي|make me|draw me|cree-moi|dessine-moi|dibuja)/i;
+  function howToKind(normalizedText) {
+    const s = String(normalizedText || '');
+    if (MAKE_ME_RE.test(s)) return null;
+    if (HOWTO_START_RE.test(s) || HOWTO_PHRASE_RE.test(s)) return 'strong';
+    if (EXPLAIN_START_RE.test(s)) return 'explain';
+    return null;
+  }
   const OCR_PATTERNS = [
     /(?:استخرج|اقرا|اقرا|انسخ|طلع|طلع)\s*(?:لي)?\s*(?:النص|الكلام|الكتابه)/,
     /(?:النص|الكلام)\s*(?:اللي|المكتوب)?\s*(?:في|من)\s*الصوره/,
@@ -171,10 +243,17 @@
     const s = normalizeIntentText(orig).trim();
     if (!s) return null;
     const hasImage = !!opts.hasImage;
-    if (WEBSEARCH_PATTERNS.some((r) => r.test(s))) {
+    const explicitAttached = /(الصوره دي|الصوره المرفقه|this image|attached image)/i.test(s);
+    /* Anti-hijack ahead of every rule below (round 2): strong
+       how-to is chat even with an image attached; explain-start
+       is chat with nothing attached/explicit to work on. */
+    const howTo = howToKind(s);
+    if (howTo === 'strong' || (howTo === 'explain' && !hasImage && !explicitAttached)) {
+      return null;
+    }
+    if (!howTo && WEBSEARCH_PATTERNS.some((r) => r.test(s))) {
       return { type: 'websearch', query: extractWebQuery(orig) };
     }
-    const explicitAttached = /(الصوره دي|الصوره المرفقه|this image|attached image)/i.test(s);
     if (/(شيل|ازيل|ازل|احذف|remove|delete)[^.]{0,25}(خلفيه|background|bg\b)/i.test(s)
         || /(خلفيه|background)[^.]{0,15}(شفافه|transparent)/i.test(s)) return { type: 'bgremove' };
     if (/((استخرج|طلع|طلع|ايه|ايه).{0,20}(الوان|الوان).{0,15}(الصوره|الصوره)|color palette|dominant colors|palette of)/i.test(s)) return { type: 'palette' };
@@ -223,15 +302,18 @@
         && /(الصوره|الصوره|this image|the image)/i.test(s) && !/(css|كود|code|صفحه|page)/i.test(s)) {
       return { type: 'edit', prompt: s };
     }
-    if (/^(?:(?:how|what|comment|como|wie|come|nasil|как)\b|(?:ازاي|كيف|ايه)(?:\s|$))/i.test(s)
-        && !/(ارسم لي|draw me|dessine-moi|dibuja)/i.test(s)) return null;
+    /* Explain-start with an attached image reached here only for
+       tools/edits above; it must never fall through to generation. */
+    if (howTo) return null;
     if (GEN_PATTERNS.some((r) => r.test(s))) return { type: 'generate', prompt: orig };
     /* Bare «صوره كلب بيجري» / "image of a dog" style (no attached
        image to refer to). */
     if (!hasImage && /^(?:صوره|رسمه|لوحه)\s+(?!دي\b|ده\b|المرفقه\b)\S+/i.test(s)) {
       return { type: 'generate', prompt: orig };
     }
-    if (IMAGE_NOUN.test(s) && IMPERATIVE.test(s)) {
+    /* Image noun + create verb (exact or voice-typo fuzzy, v0.6.2
+       «تنشق لي صورة») ALWAYS generates, never a text refusal. */
+    if (IMAGE_NOUN.test(s) && (IMPERATIVE.test(s) || hasFuzzyCreateVerb(s))) {
       return { type: 'generate', prompt: orig };
     }
     /* Bare subject (Ahmed live: «create dog cat» -> Spanish
@@ -239,7 +321,14 @@
        subject with no image noun = generate an image of it
        (dog and cat together). Tech/text creations excluded so
        «create a function/account/website» stays with the brain. */
-    const bare = s.match(/^(?:create|make|draw|paint|generate|render|design|show(?:\s+me)?)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?(.+)$/i);
+    let bare = s.match(/^(?:create|make|draw|paint|generate|render|design|show(?:\s+me)?)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?(.+)$/i);
+    if (!bare) {
+      const fuzzyBare = s.match(/^(\S+)\s+(?:لي\s+|me\s+)?(?:a\s+|an\s+|the\s+)?(.+)$/i);
+      /* typoOnly: exact Arabic verbs keep old behavior («اعمل حساب»
+         is not an image); only mangled verbs open the bare path. */
+      if (fuzzyBare && isFuzzyCreateVerb(fuzzyBare[1].toLowerCase(), true)
+          && !/(فيديو|video|clip|مقطع)/i.test(s)) bare = [fuzzyBare[0], fuzzyBare[2]];
+    }
     if (bare) {
       const subject = bare[1].trim().replace(/[.?!]+$/, '');
       const words = subject.split(/\s+/).filter(Boolean);
@@ -315,5 +404,5 @@
   const OCR_PROMPT = 'Extract ALL text visible in this image exactly as written, '
     + 'preserving line breaks and the original language/script. '
     + 'Output ONLY the extracted text, no commentary. If there is no text, reply with exactly: [no text]';
-  return { detectImageIntent, parseStyle, normalizeIntentText, extractWebQuery, parseWikimedia, parseOpenverse, pollinationsUrl, verifyPrompt, parseVerdict, OCR_PROMPT, CHART_PROMPT, chartPrompt, SOCIAL_PRESETS, extractPalette };
+  return { detectImageIntent, howToKind, parseStyle, normalizeIntentText, extractWebQuery, parseWikimedia, parseOpenverse, pollinationsUrl, verifyPrompt, parseVerdict, OCR_PROMPT, CHART_PROMPT, chartPrompt, SOCIAL_PRESETS, extractPalette };
 });

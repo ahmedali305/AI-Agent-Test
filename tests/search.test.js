@@ -2,6 +2,11 @@
 /* Search logic tests with mocked fetch (no network). */
 const assert = require('assert');
 const S = require('../src/search.js');
+const fs = require('fs');
+const path = require('path');
+const Library = require('../src/library.js');
+const I18n = require('../src/i18n.js');
+const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 
 let passed = 0;
 function check(name, fn) { return Promise.resolve().then(fn).then(() => { passed += 1; console.log(`ok - ${name}`); }); }
@@ -70,5 +75,51 @@ function check(name, fn) { return Promise.resolve().then(fn).then(() => { passed
     assert.strictEqual(S.confidenceFor(sources).level, 'unverified');
   });
 
-  console.log(`\n${passed}/6 search tests passed`);
+
+  /* v0.6.2 (Ahmed): source search ALWAYS ON, toggle removed. */
+  await check('v0.6.2: no search toggle element rendered anywhere', () => {
+    const html = read('src/index.html');
+    assert.ok(!html.includes('searchToggle'), 'no toggle button in HTML');
+    assert.ok(!html.includes('search-toggle'), 'no toggle class in HTML');
+    // chats-bar: New Chat directly followed by Chats (no gap/placeholder)
+    const bar = html.match(/<section class="chats-bar"[\s\S]*?<\/section>/)[0];
+    const ids = [...bar.matchAll(/id="(\w+)"/g)].map((m) => m[1]);
+    assert.deepStrictEqual(ids, ['newChatBtn', 'chatsToggle', 'chatsCount']);
+    assert.ok(!read('src/styles.css').includes('.search-toggle'), 'no toggle CSS');
+    const app = read('src/app.js');
+    assert.ok(!app.includes('syncSearchToggle'), 'no toggle wiring');
+    assert.ok(!app.includes("t('searchOn')") && !app.includes("t('searchOff')"),
+      'no on/off system messages');
+    for (const lang of I18n.APP_LANGUAGES) {
+      for (const key of ['searchToggle', 'searchOn', 'searchOff']) {
+        assert.ok(!(key in I18n.STRINGS[lang]), `${lang} has no ${key} string`);
+      }
+    }
+  });
+
+  await check('v0.6.2: search forced ON despite saved/imported OFF', () => {
+    const app = read('src/app.js');
+    // loadSettings migrates any non-true saved value to true + persists
+    assert.ok(app.includes('if (s.searchEnabled !== true) { s.searchEnabled = true; saveSettings(s); }'),
+      'saved OFF migrated to ON on load');
+    // the search gate itself no longer consults the setting at all
+    assert.ok(!app.includes('searchEnabled !== false'), 'gate unconditional');
+    assert.ok(app.includes('if (!image && Search.needsSearch(text, agent.id))'),
+      'informational questions always searched');
+    // import ignores an OFF from an old export file
+    assert.ok(app.includes('s.searchEnabled = true; // v0.6.2'),
+      'imported OFF ignored');
+    assert.ok(!app.includes('s.searchEnabled = data.settings.searchEnabled'),
+      'import never copies the old value');
+    // export always records ON, even from a stale OFF settings object
+    const data = Library.buildExport({ chats: [], memories: [], prompts: [],
+      settings: { mode: 'auto', searchEnabled: false, brains: [] } });
+    assert.strictEqual(data.settings.searchEnabled, true);
+    // chips path untouched: confidence still computed for replies
+    assert.strictEqual(S.confidenceFor([
+      { title: 'a', url: 'https://en.wikipedia.org/wiki/X' },
+    ]).level, 'medium');
+  });
+
+  console.log(`\n${passed}/8 search tests passed`);
 })().catch((e) => { console.error('FAIL:', e); process.exit(1); });

@@ -120,3 +120,15 @@ assert.strictEqual(I.detectImageIntent('create a function'), null, 'code stays b
 assert.strictEqual(I.detectImageIntent('create an account'), null, 'account stays brain');
 assert.strictEqual(I.detectImageIntent('make a website'), null, 'website stays brain');
 console.log('imagegen bare-subject checks passed');
+
+// v0.6.2 fuzzy create verbs for images too (voice typos تنشق/creat)
+for (const t of ['تنشق لي صورة كلب', 'انشق صوره قطه', 'تنشأ صورة بحر',
+  'creat an image of a dog', 'genrate picture of a cat']) {
+  assert.strictEqual(I.detectImageIntent(t).type, 'generate', t);
+}
+assert.strictEqual(I.detectImageIntent('creat dog cat').subject, 'dog cat');
+assert.strictEqual(I.detectImageIntent('تنشق كلب وقطه').type, 'generate');
+assert.strictEqual(I.detectImageIntent('creat a function'), null, 'tech stays brain');
+assert.strictEqual(I.detectImageIntent('اعمل حساب'), null, 'exact Arabic verb, no image noun');
+assert.strictEqual(I.detectImageIntent('hello there friend'), null);
+console.log('imagegen v0.6.2 fuzzy create-verb checks passed');

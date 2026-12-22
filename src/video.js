@@ -56,6 +56,34 @@
   /* Duration the user asked for, in seconds (v0.6.0 addendum):
      «فيديو 10 ثواني», "15-second video", «دقيقة», "2 minutes",
      «نص دقيقة», 1:30. Null = not specified (setting default). */
+  /* Spelled-out numbers (v0.6.2: «خمس ثواني» = 5s — Ahmed said the
+     duration in words and it was ignored). Normalized spellings. */
+  const NUMBER_WORDS = {
+    'واحد': 1, 'واحده': 1, 'اتنين': 2, 'اثنين': 2, 'اثنتين': 2,
+    'تلاته': 3, 'ثلاثه': 3, 'ثلاث': 3, 'اربعه': 4, 'اربع': 4,
+    'خمسه': 5, 'خمس': 5, 'سته': 6, 'ست': 6, 'سبعه': 7, 'سبع': 7,
+    'تمانيه': 8, 'ثمانيه': 8, 'ثمان': 8, 'تسعه': 9, 'تسع': 9,
+    'عشره': 10, 'عشر': 10, 'خمستاشر': 15, 'عشرين': 20, 'ثلاثين': 30,
+    'اربعين': 40, 'خمسين': 50, 'ستين': 60,
+    one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7,
+    eight: 8, nine: 9, ten: 10, fifteen: 15, twenty: 20, thirty: 30,
+    sixty: 60, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5,
+    sept: 7, huit: 8, neuf: 9, dix: 10, quinze: 15, vingt: 20,
+    trente: 30, uno: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5,
+    seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, quince: 15,
+    veinte: 20, eins: 1, zwei: 2, drei: 3, vier: 4, funf: 5,
+    sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10, funfzehn: 15,
+    zwanzig: 20, dreissig: 30, due: 2, tre: 3, quattro: 4,
+    cinque: 5, sei: 6, sette: 7, otto: 8, nove: 9, dieci: 10,
+    quindici: 15, venti: 20, trenta: 30, bir: 1, iki: 2, uc: 3,
+    dort: 4, bes: 5, alti: 6, yedi: 7, sekiz: 8, dokuz: 9, on: 10,
+    onbes: 15, yirmi: 20, otuz: 30, 'один': 1, 'два': 2, 'три': 3,
+    'четыре': 4, 'пять': 5, 'шесть': 6, 'семь': 7, 'восемь': 8,
+    'девять': 9, 'десять': 10, 'пятнадцать': 15, 'двадцать': 20,
+    'тридцать': 30,
+  };
+  const NUMBER_WORD_RE = Object.keys(NUMBER_WORDS)
+    .sort((a, b) => b.length - a.length).join('|');
   function parseDurationSeconds(text) {
     const s = normalizeText(text);
     const clock = s.match(/\b(\d{1,2}):([0-5]\d)\b/);
@@ -65,6 +93,14 @@
       return Math.round(((min ? parseFloat(min[1]) * 60 : 0)
         + (sec ? parseFloat(sec[1]) : 0)) * 10) / 10;
     }
+    const wordMin = s.match(new RegExp(`(${NUMBER_WORD_RE})\\s+${MINUTE_WORDS}`));
+    const wordSec = s.match(new RegExp(`(${NUMBER_WORD_RE})\\s+${SECOND_WORDS}`));
+    if (wordMin || wordSec) {
+      return (wordMin ? NUMBER_WORDS[wordMin[1]] * 60 : 0)
+        + (wordSec ? NUMBER_WORDS[wordSec[1]] : 0);
+    }
+    if (/ثانيتين/.test(s)) return 2;
+    if (/دقيقتين/.test(s)) return 120;
     if (/(نص|نصف)\s*دقيقه|half a minute|demi-minute|media minuto|halbe minute/.test(s)) return 30;
     if (new RegExp(MINUTE_WORDS).test(s)
         && /(فيديو|video|مدته|طوله|duration|long)/.test(s)) return 60;
@@ -108,6 +144,78 @@
   }
   const VIDEO_NOUN = /(فيديو|مقطع|\bvideo\b|\bclip\b|\bfilm\b|видео|動画|ビデオ|视频|影片|동영상|비디오|\bvid[ée]o\b)/i;
   const GEN_VERBS = /(انشي|اعمل|اصنع|ولد|صمم|هات|جيب|\bcreate\b|\bgenerate\b|\bmake\b|\bproduce\b|\bcree\b|\bgener[ae]\b|\bhaz\b|\berstelle\b|\bgeneriere\b|\bcrea\b|olustur|\bciz\b|создай|сгенерируй|сделай|作って|生成|制作|만들어|생성|\bcria\b|\bgera\b|\bmaak\b|\bbuat\b|बनाओ)/i;
+
+  /* Fuzzy create verbs (v0.6.2, Ahmed live voice typo: «تعرف تنشق
+     لي في فيديو كلبي بيمشي... خمس ثواني» got a text reply, no
+     video). Voice transcription mangles «تنشئ» into تنشق/انشق/تنشأ
+     and Latin verbs into creat/genrate. A token within Damerau
+     edit-distance 1 of a canonical create verb (same first letter,
+     length >= 4) counts as that verb — but ONLY as a fallback next
+     to a media noun, so ordinary chat is never hijacked. */
+  const CREATE_VERBS = [
+    'انشي', 'تنشي', 'انشا', 'تنشا', 'اعمل', 'اصنع', 'ارسم', 'صمم',
+    'ولد', 'اخلق', 'create', 'generate', 'make', 'draw', 'paint',
+    'design', 'render', 'produce', 'cree', 'genere', 'dessine',
+    'crea', 'genera', 'dibuja', 'erstelle', 'generiere', 'zeichne',
+    'disegna', 'olustur', 'cria', 'desenha', 'gera', 'maak', 'teken',
+    'buat', 'создай', 'сгенерируй', 'сделай', 'нарисуй',
+  ];
+  function editDistance1(a, b) {
+    if (a === b) return true;
+    const la = a.length; const lb = b.length;
+    if (Math.abs(la - lb) > 1) return false;
+    if (la === lb) {
+      const diff = [];
+      for (let i = 0; i < la; i += 1) if (a[i] !== b[i]) diff.push(i);
+      if (diff.length === 1) return true;
+      return diff.length === 2 && diff[1] === diff[0] + 1
+        && a[diff[0]] === b[diff[1]] && a[diff[1]] === b[diff[0]];
+    }
+    const [short, long] = la < lb ? [a, b] : [b, a];
+    let i = 0; let j = 0; let skipped = false;
+    while (i < short.length && j < long.length) {
+      if (short[i] === long[j]) { i += 1; j += 1; }
+      else if (!skipped) { skipped = true; j += 1; }
+      else return false;
+    }
+    return true;
+  }
+  function isFuzzyCreateVerb(token, typoOnly = false) {
+    let tok = String(token || '').replace(/[^\p{L}\p{N}]/gu, '');
+    /* Exact membership BEFORE stripping a leading و/ف conjunction
+       (same fix as intent.js B1: a canonical starting with و/ف must
+       not be mangled by the strip before it is checked). */
+    if (CREATE_VERBS.includes(tok)) return !typoOnly;
+    const bare = (tok.length > 4 && (tok[0] === 'و' || tok[0] === 'ف'))
+      ? tok.slice(1) : tok;
+    if (CREATE_VERBS.includes(bare)) return !typoOnly;
+    return [tok, bare].some((c) => c.length >= 4
+      && CREATE_VERBS.some((v) => v[0] === c[0] && editDistance1(c, v)));
+  }
+  function hasFuzzyCreateVerb(normalizedText) {
+    return String(normalizedText || '').split(/\s+/).some(isFuzzyCreateVerb);
+  }
+  /* Deterministic anti-hijack (v0.6.2 review round 2), ported
+     from intent.js isHowToChat — this module is standalone, so
+     the regexes are duplicated like CREATE_VERBS above. Round 1
+     guarded only initial how-to + the classifier gate, so
+     non-initial «قولي ازاي اعمل فيديو كلب» / "tell me how to make
+     a video…" generated instead of answering as chat.
+     'strong' (how-to phrase anywhere) is always chat;
+     'explain' (اشرح/explain…) is chat unless it targets attached
+     media (describe/style tools), and never generates/searches.
+     «اعمل لي / make me…» is exempt. Input is normalized text. */
+  const HOWTO_START_RE = /^[¿¡\s]*(?:(?:how|what|comment|como|wie|come|nasil|как)\b|(?:ازاي|كيف|ايه)(?:\s|$))/i;
+  const HOWTO_PHRASE_RE = /(\bhow to\b|\bcomment (?:faire|creer)\b|\bcomo (?:hacer|crear)\b|\bwie man\b|\bcome (?:fare|creare)\b|\bnasil yapilir\b|как (?:сделать|создать)|(?:ازاي|كيف)\s+(?:اعمل|اصنع|انشي|ارسم|اصمم|اخلق))/i;
+  const EXPLAIN_START_RE = /^[¿¡\s]*(?:(?:اشرح|علمني|عرفني)(?:\s|$)|(?:explain|describe|teach me|explique|explica|erklar\w*|spiega|anlat|объясни|説明|解释|설명)\b)/i;
+  const MAKE_ME_RE = /(اعمل لي|ارسم لي|make me|draw me|cree-moi|dessine-moi|dibuja)/i;
+  function howToKind(normalizedText) {
+    const s = String(normalizedText || '');
+    if (MAKE_ME_RE.test(s)) return null;
+    if (HOWTO_START_RE.test(s) || HOWTO_PHRASE_RE.test(s)) return 'strong';
+    if (EXPLAIN_START_RE.test(s)) return 'explain';
+    return null;
+  }
   const WEB_PATTERNS = [
     /(?:هات|ابحث|دور|جيب|وريني)\s+(?:لي\s+)?(?:عن\s+|علي\s+)?(?:فيديو|مقطع)\s+(.+?)\s+(?:من النت|من الانترنت|علي النت|اونلاين|من الويب)/,
     /(?:ابحث|دور)\s+(?:لي\s+)?(?:عن\s+|علي\s+)?(?:فيديو|مقطع)\s+(.+)/,
@@ -144,10 +252,17 @@
     const s = normalizeText(orig).trim();
     if (!s) return null;
     const hasVideo = !!opts.hasVideo;
-    if (WEB_PATTERNS.some((r) => r.test(s))) {
+    const explicit = /(الفيديو ده|الفيديو المرفق|المقطع ده|this video|attached video|ce video|este video|dieses video|questo video|bu video|это видео)/i.test(s);
+    /* Anti-hijack ahead of every rule below (round 2): strong
+       how-to is chat even with a video attached; explain-start
+       is chat with nothing attached/explicit to describe. */
+    const howTo = howToKind(s);
+    if (howTo === 'strong' || (howTo === 'explain' && !hasVideo && !explicit)) {
+      return null;
+    }
+    if (!howTo && WEB_PATTERNS.some((r) => r.test(s))) {
       return { type: 'websearch', query: extractWebQuery(orig) };
     }
-    const explicit = /(الفيديو ده|الفيديو المرفق|المقطع ده|this video|attached video|ce video|este video|dieses video|questo video|bu video|это видео)/i.test(s);
     const tool = (type, extra = {}) => (hasVideo || explicit ? { type, ...extra } : null);
     /* Style conversion for VIDEO (Ahmed: كرتون/أنمي/ليجو/any style),
        incl. contextual «خليه أنمي» on the last video in chat. */
@@ -202,13 +317,18 @@
         || /\d\s*(?:x|×)/i.test(s) || /(اسرع|ابطا|faster|slower|slow motion)/i.test(s))) {
       return tool('speed', { speed });
     }
-    if (/(قص|اقطع|trim|cut|recorta|corta|schneide|taglia|kes|обрежь|切り取|剪|자르)/i.test(s)
+    /* قص as a whole word only: «مقطع قصير» (short clip) is NOT a
+       trim request (v0.6.2 live-test find). */
+    if (/(?:^|\s)(?:قص|اقطع)(?:\s|$)|\b(?:trim|cut|recorta|corta|schneide|taglia|kes)\b|обрежь|切り取|剪|자르/i.test(s)
         && (VIDEO_NOUN.test(s) || hasVideo)) {
       return tool('trim', { trim: parseTrim(orig, opts.duration) });
     }
-    if (/^(?:(?:how|what|comment|como|wie|come|nasil|как)\b|(?:ازاي|كيف|ايه)(?:\s|$))/i.test(s)
-        && !/(اعمل لي|make me|cree-moi)/i.test(s)) return null;
-    if (VIDEO_NOUN.test(s) && GEN_VERBS.test(s)) {
+    /* Explain-start with attached media reached here only for
+       tools above; it must never fall through to generation. */
+    if (howTo) return null;
+    /* Create verb (exact or voice-typo fuzzy) + video noun ALWAYS
+       generates — never a text description instead (v0.6.2). */
+    if (VIDEO_NOUN.test(s) && (GEN_VERBS.test(s) || hasFuzzyCreateVerb(s))) {
       return { type: 'generate', prompt: orig, duration: parseDurationSeconds(orig) };
     }
     if (!hasVideo && /^(?:فيديو|مقطع)\s+(?!ده\b|دي\b|المرفق\b)\S+/i.test(s)) {
@@ -328,7 +448,7 @@
     MAX_VIDEO_BYTES, normalizeMime, isVideoMime, isAudioMime,
     extensionForMime, validateVideoFile, downloadFilename,
     normalizeText, parseDurationSeconds, clampDuration, parseTrim,
-    parseSpeed, detectVideoIntent, extractWebQuery, srtTime,
+    parseSpeed, detectVideoIntent, howToKind, extractWebQuery, srtTime,
     buildSrt, segmentsFromText, parseWikimediaVideo, encodeGif,
   };
 });
