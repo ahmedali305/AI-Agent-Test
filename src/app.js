@@ -11,7 +11,8 @@ const sendBtn = $('sendBtn');
 
 const { PRESETS, selectBrains, askWithFallback, temperatureFor,
   visionBrains, detectOllamaVisionModel, probeOllamaVision, failureReasonCode,
-  POLLINATIONS_VISION, resolveDynamicVisionModel } = window.NemoBrains;
+  POLLINATIONS_VISION, resolveDynamicVisionModel, testBrain, missingPresets, tierForBaseUrl, setupUrlForBaseUrl } = window.NemoBrains;
+const Thinking = window.NemoThinking;
 const CodeAgent = window.NemoCodeAgent;
 const Identity = window.NemoIdentity;
 const Images = window.NemoImages;
@@ -241,6 +242,7 @@ function loadSettings() {
   s.voiceReply = s.voiceReply === 'on' ? 'on' : 'off';
   s.voiceSpeed = Math.min(1.4, Math.max(0.7, Number(s.voiceSpeed) || 1));
   s.voiceChoice = s.voiceChoice || '';
+  s.thinkingMode = Thinking.normalizeMode(s.thinkingMode);
   return s;
 }
 function saveSettings(s) { localStorage.setItem('paa_settings', JSON.stringify(s)); }
@@ -958,8 +960,37 @@ async function getDeviceStatus() {
   return lines.join('\n');
 }
 
-async function askBrain(agent, userText, imageDataUrl, priorHistory, onToken, sourceContext = '', corrective = false, brainsOverride = null, replyLang = null, tinyImageDataUrl = null, regenOpts = null) {
+async function askBrain(agent, userText, imageDataUrl, priorHistory, onToken, sourceContext = '', corrective = false, brainsOverride = null, replyLang = null, tinyImageDataUrl = null, regenOpts = null, thinkOpts = null) {
   const s = loadSettings();
+  /* v0.8.1 smarter thinking: route by complexity, plan/verify/
+     consensus by mode, compact long history. Only for real chat
+     turns (thinkOpts.enabled) — internal tool calls stay single-pass. */
+  const thinkEnabled = !!(thinkOpts && thinkOpts.enabled && !imageDataUrl && !corrective);
+  const routedBrains = thinkEnabled
+    ? Thinking.routeBrains(brainsOverride || s.brains, {
+        mode: s.thinkingMode,
+        complexity: Thinking.complexityOf(userText, agent.id).level,
+        brainMode: s.mode, online: navigator.onLine })
+    : (brainsOverride || s.brains);
+  const thinkPlan = thinkEnabled
+    ? Thinking.planFor(userText, agent.id, s.thinkingMode, routedBrains.length)
+    : null;
+  if (thinkEnabled) priorHistory = Thinking.compactHistory(priorHistory, 6);
+  const thinkStatus = (key) => { if (thinkOpts && thinkOpts.onStatus) thinkOpts.onStatus(key); };
+  let planText = '';
+  if (thinkPlan && thinkPlan.plan && routedBrains.length) {
+    thinkStatus('planning');
+    try {
+      const pr = await askWithFallback({ brains: routedBrains, mode: s.mode,
+        online: navigator.onLine, stream: false, onToken: null,
+        fetchFn: (url, opts) => fetch(url, opts),
+        buildBody: (brain) => ({ model: brain.model, temperature: 0.2, max_tokens: 350,
+          messages: [{ role: 'user', content: Thinking.planPrompt(userText,
+            Lang.nameFor(replyLang || currentReplyLang)) }] }) });
+      planText = pr.text || '';
+    } catch (_) { planText = ''; }
+    thinkStatus('thinking');
+  }
   /* v0.4.7: strong identity/honesty system prompt (name pinned to
      Nemo AI/نيمو, real capabilities only, clean same-language
      replies). The Code Agent keeps its terse formats. `corrective`
@@ -971,13 +1002,13 @@ async function askBrain(agent, userText, imageDataUrl, priorHistory, onToken, so
     languageInstruction: Lang.instructionFor(replyLang || currentReplyLang),
     memoryContext: Library.memoryContext(memories),
     sourceContext,
-  }) + (regenOpts ? '\n\n' + Regen.variationInstruction(
+  }) + (planText ? '\n\nInternal plan to follow (do not repeat it verbatim):\n' + planText : '') + (regenOpts ? '\n\n' + Regen.variationInstruction(
     Lang.nameFor(replyLang || currentReplyLang), regenOpts.previousReply, regenOpts.strong) : '');
   const isVision = !!imageDataUrl;
-  const result = await askWithFallback({
+  let result = await askWithFallback({
     /* Vision queue is pre-built (vision models only); askWithFallback
        still applies mode/online filtering on top of it. */
-    brains: brainsOverride || s.brains, mode: s.mode, online: navigator.onLine,
+    brains: routedBrains, mode: s.mode, online: navigator.onLine,
     /* v0.4.10: vision requests are NOT streamed — Groq scout
        rejected Ahmed's streamed, history-laden payload with a 400.
        Minimal clean payload below; reply reveals after completion. */
@@ -994,11 +1025,56 @@ async function askBrain(agent, userText, imageDataUrl, priorHistory, onToken, so
       }
       return { model: brain.model,
         temperature: regenOpts ? Regen.regenTemperature(agent.id, regenOpts.strong)
+          : thinkPlan ? thinkPlan.temperature
           : temperatureFor(agent.id, corrective), messages: [
         { role: 'system', content: system }, ...priorHistory,
         { role: 'user', content: userText || `Describe this image in ${Lang.nameFor(replyLang || currentReplyLang)}.` }] };
     },
   });
+  /* Self-check / multi-brain consensus for hard tasks (v0.8.1).
+     Any failure keeps the original streamed answer. */
+  if (thinkPlan && (thinkPlan.verify || thinkPlan.consensus) && result && result.text) {
+    try {
+      if (thinkPlan.consensus) {
+        thinkStatus('consensus');
+        const others = routedBrains.filter((b) => b !== result.brain
+          && (b.baseUrl !== result.brain.baseUrl || b.model !== result.brain.model));
+        if (others.length) {
+          const second = await askWithFallback({ brains: others, mode: s.mode,
+            online: navigator.onLine, stream: false, onToken: null,
+            fetchFn: (url, opts) => fetch(url, opts),
+            buildBody: (brain) => ({ model: brain.model,
+              temperature: thinkPlan.temperature, messages: [
+                { role: 'system', content: system }, ...priorHistory,
+                { role: 'user', content: userText }] }) });
+          const synth = await askWithFallback({ brains: routedBrains, mode: s.mode,
+            online: navigator.onLine, stream: false, onToken: null,
+            fetchFn: (url, opts) => fetch(url, opts),
+            buildBody: (brain) => ({ model: brain.model, temperature: 0.2,
+              messages: [{ role: 'user', content: Thinking.consensusPrompt(userText,
+                result.text, second.text, Lang.nameFor(replyLang || currentReplyLang)) }] }) });
+          if (synth.text) {
+            result = { ...synth, attempts: [...(result.attempts || []), ...(synth.attempts || [])] };
+            if (onToken) onToken(result.text, result.text, result.brain);
+          }
+        }
+      } else if (thinkPlan.verify) {
+        thinkStatus('verifying');
+        const vr = await askWithFallback({ brains: routedBrains, mode: s.mode,
+          online: navigator.onLine, stream: false, onToken: null,
+          fetchFn: (url, opts) => fetch(url, opts),
+          buildBody: (brain) => ({ model: brain.model, temperature: 0.1,
+            messages: [{ role: 'user', content: Thinking.verifyPrompt(userText,
+              result.text, Lang.nameFor(replyLang || currentReplyLang)) }] }) });
+        const verdict = Thinking.parseVerify(vr.text);
+        if (!verdict.ok && verdict.revised) {
+          result = { ...result, text: verdict.revised };
+          if (onToken) onToken(result.text, result.text, result.brain);
+        }
+      }
+    } catch (_) { /* keep original answer */ }
+    thinkStatus('thinking');
+  }
   return result; // caller renders fallback note + finalizes the bubble
 }
 
@@ -4226,7 +4302,8 @@ async function handleSend(userText, regenCtx = null) {
           if (!reply) result = await askBrain(agent, text, visionImage, priorHistory, onToken,
             window.NemoSearch.buildSourceContext(sources), false,
             image ? visionQueue : null, replyLang, tinyImage,
-            regenCtx ? { previousReply: regenCtx.previousReply || '', strong: false } : null);
+            regenCtx ? { previousReply: regenCtx.previousReply || '', strong: false } : null,
+            { enabled: !image, onStatus: (key) => setWorkingStatus(bubble, rt(key)) });
         } catch (err) {
           if (!image) throw err;
           const failed = (err.attempts || []).find((a) => !a.ok);
@@ -5289,11 +5366,12 @@ function brainCard(brain, idx) {
   card.className = 'brain-card';
   card.innerHTML = `
     <div class="brain-head">
-      <span class="brain-kind ${brain.kind}">${brain.kind === 'local' ? t('brainKindLocal') : t('brainKindCloud')}</span>
+      <span class="brain-kind ${brain.kind}">${brain.kind === 'local' ? t('brainKindLocal') : t('brainKindCloud')}${['free','paid','local'].includes(brain.tier || tierForBaseUrl(brain.baseUrl)) ? ' · ' + (brain.tier || tierForBaseUrl(brain.baseUrl)) : ''}</span>
       <span class="brain-name" dir="auto"></span>
       <span class="brain-order">#${idx + 1}</span>
       <button type="button" class="mini-btn" data-act="up" title="${t('brainPriorityUp')}">↑</button>
       <button type="button" class="mini-btn" data-act="down" title="${t('brainPriorityDown')}">↓</button>
+      <button type="button" class="mini-btn" data-act="test" title="${t('testBrain')}">🩺</button>
       <button type="button" class="mini-btn danger" data-act="remove" title="${t('deleteBrain')}">×</button>
     </div>
     <label>${t('brainName')}<input data-f="name" type="text" dir="auto" /></label>
@@ -5304,11 +5382,29 @@ function brainCard(brain, idx) {
   const nameEl = card.querySelector('.brain-name');
   nameEl.textContent = brain.name || '';
   nameEl.title = brain.name || '';
+  const setupUrl = setupUrlForBaseUrl(brain.baseUrl);
+  if (setupUrl) {
+    const link = document.createElement('a');
+    link.href = setupUrl; link.target = '_blank'; link.rel = 'noopener';
+    link.className = 'hint'; link.textContent = '🔑 ' + t('getApiKey');
+    card.appendChild(link);
+  }
   card.addEventListener('input', (e) => {
     draftBrains[idx][e.target.dataset.f] = e.target.value.trim();
     if (e.target.dataset.f === 'name') { nameEl.textContent = e.target.value; nameEl.title = e.target.value; }
   });
-  card.querySelectorAll('[data-act]').forEach((btn) => btn.addEventListener('click', () => {
+  card.querySelectorAll('[data-act]').forEach((btn) => btn.addEventListener('click', async () => {
+    if (btn.dataset.act === 'test') {
+      btn.disabled = true;
+      const r = await testBrain(draftBrains[idx], (url, opts) => fetch(url, opts));
+      btn.disabled = false;
+      let status = card.querySelector('.brain-health');
+      if (!status) { status = document.createElement('p'); status.className = 'hint brain-health'; status.dir = 'auto'; card.appendChild(status); }
+      status.textContent = r.ok && r.code === 'ok'
+        ? t(r.modelFound === null ? 'brainHealthOkUnlisted' : 'brainHealthOk', { ms: r.ms })
+        : t('brainHealthFail', { reason: r.code + (r.status ? ' ' + r.status : '') });
+      return;
+    }
     const act = btn.dataset.act;
     if (act === 'remove') draftBrains.splice(idx, 1);
     if (act === 'up' && idx > 0) [draftBrains[idx - 1], draftBrains[idx]] = [draftBrains[idx], draftBrains[idx - 1]];
@@ -5323,12 +5419,17 @@ function renderBrains() {
   if (!draftBrains.length) list.innerHTML = `<p class="hint">${t('noBrains')}</p>`;
   draftBrains.forEach((b, i) => list.appendChild(brainCard(b, i)));
 }
+const addAllBtn = $('addAllBrainsBtn');
+if (addAllBtn) addAllBtn.addEventListener('click', () => {
+  for (const b of missingPresets(draftBrains)) draftBrains.push(b);
+  renderBrains();
+});
 $('addBrainBtn').addEventListener('click', () => {
   const presetKey = $('presetSelect').value;
   const preset = PRESETS[presetKey] || PRESETS.custom;
   const presetName = presetKey === 'ollama' ? t('presetNameOllama')
     : presetKey === 'custom' ? t('presetNameCustom') : preset.name;
-  draftBrains.push({ name: presetName, kind: preset.kind, baseUrl: preset.baseUrl, model: preset.model, apiKey: '' });
+  draftBrains.push({ name: presetName, kind: preset.kind, baseUrl: preset.baseUrl, model: preset.model, tier: preset.tier || '', apiKey: '' });
   renderBrains();
 });
 /* Mic language: full Whisper list (~100 languages), auto first.
@@ -5352,6 +5453,13 @@ function syncMicSettings() {
   const vd = $('videoDuration'); if (vd) vd.value = String(s.videoDuration || 10);
   $('appLanguage').value = s.appLanguage;
   const vr = $('voiceReply'); if (vr) vr.value = s.voiceReply;
+  const tm = $('thinkingMode'); if (tm) tm.value = s.thinkingMode;
+  const mr = $('modelRecommend');
+  if (mr) { const showRec = (ram) => { const rec = Thinking.recommendations(ram);
+      mr.textContent = t('modelRecommend', { local: rec.local, cloud: rec.cloud }); };
+    if (window.desktop && window.desktop.deviceStatus) {
+      window.desktop.deviceStatus().then((st) => showRec(st && st.ramTotalGB)).catch(() => showRec(0));
+    } else showRec(0); }
   const vs = $('voiceSpeed'); if (vs) vs.value = String(s.voiceSpeed);
   const vc = $('voiceChoice');
   if (vc && window.speechSynthesis) {
@@ -5398,6 +5506,10 @@ $('appLanguage').addEventListener('change', (e) => {
   s.appLanguage = I18n.normalizeAppLanguage(e.target.value);
   saveSettings(s);
   applyAppLanguage(s.appLanguage);
+});
+const thinkingModeEl = $('thinkingMode');
+if (thinkingModeEl) thinkingModeEl.addEventListener('change', (e) => {
+  const s = loadSettings(); s.thinkingMode = Thinking.normalizeMode(e.target.value); saveSettings(s);
 });
 syncMicSettings();
 if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => syncMicSettings();
@@ -5464,10 +5576,11 @@ $('saveSettings').addEventListener('click', () => {
   s.voiceReply = $('voiceReply').value === 'on' ? 'on' : 'off';
   s.voiceSpeed = Math.min(1.4, Math.max(0.7, Number($('voiceSpeed').value) || 1));
   s.voiceChoice = $('voiceChoice').value || '';
+  const tmEl = $('thinkingMode'); if (tmEl) s.thinkingMode = Thinking.normalizeMode(tmEl.value);
   saveSettings(s);
   syncModeSelect();
   closeSettingsPanel();
-  renderMessage(t('settingsSaved', { count: s.brains.length }), 'system');
+  renderMessage(t('settingsSaved', { count: s.brains.filter((b) => b.kind === 'local' || b.apiKey).length }), 'system');
 });
 
 /* Mode selector (header) + online/offline indicator */

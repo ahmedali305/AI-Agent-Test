@@ -7,11 +7,17 @@
   if (root) root.NemoBrains = api;
 })(typeof window !== 'undefined' ? window : null, function () {
   const PRESETS = {
-    groq:       { name: 'Groq',        kind: 'cloud', baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b' },
-    gemini:     { name: 'Gemini',      kind: 'cloud', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash' },
-    openrouter: { name: 'OpenRouter',  kind: 'cloud', baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-oss-120b:free' },
-    openai:     { name: 'OpenAI',      kind: 'cloud', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
-    ollama:     { name: 'Ollama محلي', kind: 'local', baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b' },
+    groq:       { name: 'Groq',        kind: 'cloud', baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', tier: 'free', setupUrl: 'https://console.groq.com/keys' },
+    gemini:     { name: 'Gemini',      kind: 'cloud', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash', tier: 'free', setupUrl: 'https://aistudio.google.com/apikey' },
+    openrouter: { name: 'OpenRouter',  kind: 'cloud', baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-oss-120b:free', tier: 'free', setupUrl: 'https://openrouter.ai/keys' },
+    openai:     { name: 'OpenAI',      kind: 'cloud', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', tier: 'paid', setupUrl: 'https://platform.openai.com/api-keys' },
+    claude:     { name: 'Claude',      kind: 'cloud', baseUrl: 'https://api.anthropic.com/v1', model: 'claude-sonnet-4-5', tier: 'paid', setupUrl: 'https://console.anthropic.com/settings/keys' },
+    deepseek:   { name: 'DeepSeek',    kind: 'cloud', baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-flash', tier: 'paid', setupUrl: 'https://platform.deepseek.com/api_keys' },
+    mistral:    { name: 'Mistral',     kind: 'cloud', baseUrl: 'https://api.mistral.ai/v1', model: 'mistral-small-latest', tier: 'paid', setupUrl: 'https://console.mistral.ai/api-keys' },
+    cerebras:   { name: 'Cerebras',    kind: 'cloud', baseUrl: 'https://api.cerebras.ai/v1', model: 'gpt-oss-120b', tier: 'free', setupUrl: 'https://cloud.cerebras.ai' },
+    github:     { name: 'GitHub Models', kind: 'cloud', baseUrl: 'https://models.github.ai/inference', model: 'openai/gpt-4o-mini', tier: 'free', setupUrl: 'https://github.com/marketplace/models' },
+    sambanova:  { name: 'SambaNova',   kind: 'cloud', baseUrl: 'https://api.sambanova.ai/v1', model: 'Meta-Llama-3.3-70B-Instruct', tier: 'free', setupUrl: 'https://cloud.sambanova.ai' },
+    ollama:     { name: 'Ollama محلي', kind: 'local', baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b', tier: 'local' },
     custom:     { name: 'عقل مخصص',    kind: 'cloud', baseUrl: '', model: '' },
   };
 
@@ -217,6 +223,8 @@
     }
     const host = hostnameOf(brain.baseUrl);
     if (host === 'api.groq.com' || host.endsWith('.groq.com')) return null; // no Groq vision anymore
+    if (host === 'api.deepseek.com' || host === 'api.mistral.ai' || host === 'api.cerebras.ai' || host === 'api.sambanova.ai') return null; // text presets, no vision claim
+    // OpenAI (gpt-4o-mini) and Claude (Sonnet) presets are vision-capable.
     if (VISION_MODELS[host]) return VISION_MODELS[host];
     return brain.model || null; // gemini/openai/custom: model as saved
   }
@@ -330,6 +338,65 @@
     return 'network';
   }
 
-  return { PRESETS, VISION_MODELS, VISION_FALLBACK_MODELS, POLLINATIONS_VISION, pickOpenRouterVisionModel, resolveDynamicVisionModel, sanitizeProviderDetail, providerDetailFromBody, visionModelFor, visionBrains,
+  /* Health test (v0.8.1): GET /models with the brain's key (no
+     generation, no quota burn). Classifies ok / invalid-key /
+     rate-limit / unreachable / model-missing honestly. */
+  async function testBrain(brain, fetchFn, timeoutMs = 8000) {
+    if (!brain || !brain.baseUrl) return { ok: false, code: 'no-url' };
+    if (brain.kind !== 'local' && !brain.noKey && !brain.apiKey) return { ok: false, code: 'no-key' };
+    const url = `${String(brain.baseUrl).replace(/\/$/, '')}/models`;
+    const headers = {};
+    if (brain.apiKey) headers.Authorization = `Bearer ${brain.apiKey}`;
+    let timer = null;
+    try {
+      const opts = { method: 'GET', headers };
+      if (typeof AbortController !== 'undefined' && timeoutMs > 0) {
+        const ctl = new AbortController(); opts.signal = ctl.signal;
+        timer = setTimeout(() => ctl.abort(), timeoutMs);
+      }
+      const started = Date.now();
+      const res = await fetchFn(url, opts);
+      const ms = Date.now() - started;
+      if (res.status === 401 || res.status === 403) return { ok: false, code: 'invalid-key', status: res.status, ms };
+      if (res.status === 429) return { ok: false, code: 'rate-limit', status: res.status, ms };
+      if (res.status === 402) return { ok: false, code: 'billing-required', status: res.status, ms };
+      if (!res.ok) return { ok: false, code: 'http', status: res.status, ms };
+      let modelFound = null;
+      try {
+        const j = await res.json();
+        const ids = ((j && j.data) || []).map((m) => m && m.id).filter(Boolean);
+        if (ids.length && brain.model) {
+          const want = String(brain.model).toLowerCase();
+          modelFound = ids.some((id) => { const v = String(id).toLowerCase();
+            return v === want || v.startsWith(want) || want.startsWith(v); });
+          if (!modelFound) modelFound = null; // alias may still work in chat; don't false-fail
+        }
+      } catch (_) {}
+      return { ok: true, code: 'ok', ms, modelFound };
+    } catch (err) {
+      const msg = String((err && err.message) || err);
+      const timeout = /abort|timeout/i.test(msg) || (err && err.name === 'AbortError');
+      return { ok: false, code: timeout ? 'timeout' : 'unreachable', detail: sanitizeProviderDetail(msg) };
+    } finally { if (timer) clearTimeout(timer); }
+  }
+  function tierForBaseUrl(baseUrl) {
+    const norm = String(baseUrl || '').replace(/\/$/, '');
+    const hit = Object.values(PRESETS).find((p) => p.baseUrl && p.baseUrl.replace(/\/$/, '') === norm);
+    return hit ? hit.tier : '';
+  }
+  function setupUrlForBaseUrl(baseUrl) {
+    const norm = String(baseUrl || '').replace(/\/$/, '');
+    const hit = Object.values(PRESETS).find((p) => p.baseUrl && p.baseUrl.replace(/\/$/, '') === norm);
+    return hit ? (hit.setupUrl || '') : '';
+  }
+  /* One-click add: preset brains not already configured. */
+  function missingPresets(brains) {
+    const have = new Set((brains || []).map((b) => String(b.baseUrl || '').replace(/\/$/, '')));
+    return Object.entries(PRESETS)
+      .filter(([key, p]) => key !== 'custom' && p.baseUrl && !have.has(p.baseUrl.replace(/\/$/, '')))
+      .map(([key, p]) => ({ key, ...p, apiKey: '' }));
+  }
+
+  return { PRESETS, testBrain, missingPresets, tierForBaseUrl, setupUrlForBaseUrl, VISION_MODELS, VISION_FALLBACK_MODELS, POLLINATIONS_VISION, pickOpenRouterVisionModel, resolveDynamicVisionModel, sanitizeProviderDetail, providerDetailFromBody, visionModelFor, visionBrains,
     ollamaTagsUrl, pickOllamaVisionModel, detectOllamaVisionModel, probeOllamaVision, failureReasonCode, isUsable, selectBrains, temperatureFor, isRetryableStatus, askWithFallback };
 });

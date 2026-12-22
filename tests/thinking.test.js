@@ -1,0 +1,64 @@
+'use strict';
+const assert = require('assert');
+const fs = require('fs'); const path = require('path');
+const T = require('../src/thinking.js');
+const B = require('../src/brains.js');
+let n = 0; const pass = (m) => { n += 1; console.log(`ok ${n} - ${m}`); };
+(async () => {
+  assert.strictEqual(T.complexityOf('هلا', 'general').level, 'simple');
+  assert.strictEqual(T.complexityOf('قارن بين React و Angular من حيث الأداء والمفاضلة وحلل بعمق مع خطة كاملة؟ ولماذا؟', 'code').level, 'hard');
+  pass('complexity simple vs hard');
+  const brains = [
+    { name: 'Ollama', kind: 'local', baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b' },
+    { name: 'Groq', kind: 'cloud', baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', apiKey: 'x' },
+    { name: 'Claude', kind: 'cloud', baseUrl: 'https://api.anthropic.com/v1', model: 'claude-sonnet-4-5', apiKey: 'x' },
+  ];
+  assert.strictEqual(T.routeBrains(brains, { mode: 'fast', complexity: 'simple', online: true })[0].name, 'Groq');
+  assert.notStrictEqual(T.routeBrains(brains, { mode: 'deep', complexity: 'hard', online: true })[0].kind, 'local');
+  assert.deepStrictEqual(T.routeBrains(brains, { mode: 'deep', complexity: 'hard', online: false }).map(b => b.name), ['Ollama']);
+  assert.deepStrictEqual(T.routeBrains(brains, { brainMode: 'local', online: true }).map(b => b.name), ['Ollama']);
+  pass('routing fast/hard/offline/local');
+  assert.strictEqual(T.planFor('هلا', 'general', 'deep', 3).plan, false);
+  const hard = 'برهن وحلل بعمق وقارن بين الخوارزمية وتعقيدها؟ ولماذا؟';
+  assert.strictEqual(T.planFor(hard, 'code', 'fast', 3).consensus, false);
+  assert.strictEqual(T.planFor(hard, 'code', 'balanced', 3).verify, true);
+  assert.strictEqual(T.planFor(hard, 'code', 'deep', 3).consensus, true);
+  assert.strictEqual(T.planFor(hard, 'code', 'deep', 1).verify, true);
+  pass('mode policy plan/verify/consensus');
+  assert.ok(T.temperatureForTask('creative', 'balanced') > T.temperatureForTask('code', 'balanced'));
+  assert.deepStrictEqual(T.parseVerify('{"ok":false,"revised":"fixed"}'), { ok: false, revised: 'fixed' });
+  assert.deepStrictEqual(T.parseVerify('garbage'), { ok: true });
+  pass('temperature + verify parse');
+  const hist = Array.from({ length: 16 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: 'msg ' + i }));
+  const compact = T.compactHistory(hist, 6);
+  assert.ok(compact.length < hist.length && compact[0].content.includes('Summary'));
+  assert.strictEqual(compact[compact.length - 1].content, 'msg 15');
+  pass('history compaction keeps recent');
+  assert.strictEqual(T.recommendations(16).local, 'qwen2.5:14b');
+  assert.strictEqual(T.recommendations(4).local, 'qwen2.5:3b');
+  pass('RAM recommendations');
+  for (const k of ['groq', 'gemini', 'openrouter', 'openai', 'claude', 'deepseek', 'mistral', 'cerebras', 'github', 'sambanova', 'ollama']) assert.ok(B.PRESETS[k], k);
+  assert.strictEqual(B.PRESETS.claude.baseUrl, 'https://api.anthropic.com/v1');
+  assert.strictEqual(B.PRESETS.deepseek.baseUrl, 'https://api.deepseek.com');
+  assert.strictEqual(B.visionModelFor({ kind: 'cloud', baseUrl: B.PRESETS.claude.baseUrl, model: B.PRESETS.claude.model }), B.PRESETS.claude.model);
+  assert.strictEqual(B.visionModelFor({ kind: 'cloud', baseUrl: B.PRESETS.openai.baseUrl, model: 'gpt-4o-mini' }), 'gpt-4o-mini');
+  assert.strictEqual(B.visionModelFor({ kind: 'cloud', baseUrl: B.PRESETS.deepseek.baseUrl, model: 'deepseek-v4-flash' }), null);
+  assert.strictEqual(B.PRESETS.cerebras.tier, 'free'); assert.ok(B.PRESETS.github.setupUrl);
+  assert.strictEqual(B.tierForBaseUrl(B.PRESETS.mistral.baseUrl), 'paid');
+  pass('presets OpenAI/Claude/DeepSeek/Mistral + free Cerebras/GitHub/SambaNova + vision guards');
+  const missing = B.missingPresets([brains[1]]);
+  assert.ok(!missing.some(b => b.key === 'groq') && missing.some(b => b.key === 'claude'));
+  pass('one-click missing presets');
+  const okFetch = async () => ({ ok: true, status: 200, json: async () => ({ data: [{ id: 'claude-sonnet-4-5' }] }) });
+  assert.strictEqual((await B.testBrain({ ...B.PRESETS.claude, apiKey: 'x' }, okFetch)).code, 'ok');
+  assert.strictEqual((await B.testBrain({ ...B.PRESETS.claude, apiKey: '' }, okFetch)).code, 'no-key');
+  assert.strictEqual((await B.testBrain({ ...B.PRESETS.openai, apiKey: 'x' }, async () => ({ ok: false, status: 401 }))).code, 'invalid-key');
+  assert.strictEqual((await B.testBrain({ ...B.PRESETS.openai, apiKey: 'x' }, async () => { throw new Error('down'); })).code, 'unreachable');
+  pass('health test mock ok/no-key/invalid/unreachable');
+  const app = fs.readFileSync(path.join(__dirname, '..', 'src/app.js'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'src/index.html'), 'utf8');
+  assert.ok(html.includes('id="thinkingMode"') && html.includes('id="addAllBrainsBtn"') && html.includes('thinking.js'));
+  assert.ok(app.includes('Thinking.planFor') && app.includes('consensusPrompt') && app.includes('testBrain(draftBrains'));
+  pass('UI wiring thinking + add-all + health');
+  console.log(`thinking: ${n} checks passed`);
+})().catch((e) => { console.error(e); process.exit(1); });
