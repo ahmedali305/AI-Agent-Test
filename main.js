@@ -78,6 +78,10 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      /* v0.7.2: Chromium PDF plugin — without this the PDF preview
+         iframe renders blank grey in Electron. Canvas fallback in
+         the renderer covers builds with no PDF plugin. */
+      plugins: true,
     },
   });
   panelBounds();
@@ -390,6 +394,154 @@ ipcMain.handle('transcribe-local', async (_e, payload = {}) => {
     if (retry && retry.ok) { whisperReady.add('fast'); return retry; }
   }
   return result;
+});
+
+
+/* Local vision fallback (v0.7.1): guaranteed floor online+offline.
+   Caption model in isolated child, auto-downloads once on first
+   need with progress, then works offline with no key/Ollama. */
+const LocalVision = require('./src/local-vision.js');
+function visionCacheDir() { return path.join(app.getPath('userData'), 'vision-models'); }
+function visionModelCached() {
+  try {
+    const dir = path.join(visionCacheDir(), ...LocalVision.MODEL.id.split('/'), 'onnx');
+    return fs.readdirSync(dir).some((f) => f.endsWith('.onnx'));
+  } catch (_) { return false; }
+}
+let visionChild = null; let visionSeq = 0; const visionPending = new Map();
+function spawnVisionChild() {
+  if (visionChild) return visionChild;
+  const child = fork(path.join(__dirname, 'src', 'vision-worker.js'), [], {
+    execPath: process.execPath,
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+  });
+  visionChild = child;
+  child.on('message', (msg) => {
+    if (!msg) return;
+    if (msg.type === 'progress') {
+      if (win && !win.isDestroyed()) win.webContents.send('local-vision-progress', msg.progress);
+      return;
+    }
+    const pending = visionPending.get(msg.id);
+    if (pending) { visionPending.delete(msg.id); pending.resolve(msg); }
+  });
+  child.on('exit', (exitCode, signal) => {
+    if (visionChild === child) visionChild = null;
+    const detail = { ok: false, code: 'local-vision-failed',
+      causeCode: 'worker-exit-' + (signal || exitCode),
+      url: 'https://huggingface.co/' + LocalVision.MODEL.id,
+      message: 'vision worker exited (code=' + exitCode + ', signal=' + signal + ')' };
+    for (const [, pending] of visionPending) pending.resolve(detail);
+    visionPending.clear();
+  });
+  child.on('error', (err) => {
+    const detail = { ok: false, code: 'local-vision-failed',
+      causeCode: String((err && err.code) || 'worker-spawn-failed'),
+      url: 'https://huggingface.co/' + LocalVision.MODEL.id,
+      message: String((err && err.message) || err).slice(0, 300) };
+    for (const [, pending] of visionPending) pending.resolve(detail);
+    visionPending.clear();
+  });
+  return child;
+}
+ipcMain.handle('local-vision-status', async () => ({
+  ok: true, model: LocalVision.MODEL.id, downloadMB: LocalVision.MODEL.downloadMB,
+  cached: visionModelCached(),
+}));
+ipcMain.handle('local-vision-caption', async (_e, payload = {}) => {
+  const dataUrl = String(payload.dataUrl || '');
+  if (!/^data:image\//.test(dataUrl) || dataUrl.length > 8_000_000) {
+    return { ok: false, code: 'bad-image' };
+  }
+  return new Promise((resolve) => {
+    try {
+      const child = spawnVisionChild();
+      const id = ++visionSeq;
+      visionPending.set(id, { resolve });
+      child.send({ id, dataUrl, cacheDir: visionCacheDir() });
+    } catch (err) { resolve({ ok: false, code: 'local-vision-failed',
+      causeCode: String((err && err.code) || 'worker-send-failed'),
+      url: 'https://huggingface.co/' + LocalVision.MODEL.id,
+      message: String((err && err.message) || err).slice(0, 300) }); }
+  });
+});
+
+
+/* Code sandbox (v0.7.1): JS in isolated vm child (no fs/network),
+   Python via python3/python -I with timeout in a temp dir. */
+ipcMain.handle('run-code', async (_e, payload = {}) => {
+  const code = String(payload.code || '').slice(0, 50000);
+  if (!code.trim()) return { ok: false, error: 'empty code' };
+  if (payload.lang === 'javascript') {
+    return new Promise((resolve) => {
+      const child = fork(path.join(__dirname, 'src', 'code-runner.js'), [], {
+        execPath: process.execPath,
+        env: { ELECTRON_RUN_AS_NODE: '1' },
+        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+      });
+      let settled = false;
+      const done = (r) => { if (!settled) { settled = true; clearTimeout(timer); resolve(r); } };
+      const timer = setTimeout(() => { child.kill(); done({ ok: false, error: 'timeout (3s)' }); }, 4000);
+      child.on('message', (msg) => { child.kill(); done(msg); });
+      child.on('exit', () => done({ ok: false, error: 'sandbox worker exited (async error or import)' }));
+      child.on('error', () => done({ ok: false, error: 'sandbox worker error' }));
+      child.send({ id: 1, code });
+    });
+  }
+  if (payload.lang === 'python') {
+    /* Python is NOT a true sandbox: same approval as Shell. */
+    const { dialog } = require('electron');
+    const choice = await dialog.showMessageBox(win, {
+      type: 'warning', buttons: ['Run', 'Cancel'], defaultId: 1, cancelId: 1,
+      title: 'Nemo Terminal', message: 'Run this Python code on your device?',
+      detail: code.slice(0, 1000),
+    });
+    if (choice.response !== 0) return { ok: false, error: 'cancelled by user' };
+    const { spawn } = require('child_process');
+    const os = require('os');
+    for (const bin of ['python3', 'python']) {
+      const result = await new Promise((resolve) => {
+        let out = ''; let err = '';
+        const child = spawn(bin, ['-I', '-c', code], {
+          cwd: os.tmpdir(), timeout: 5000,
+          env: { PATH: process.env.PATH || '', PYTHONDONTWRITEBYTECODE: '1' },
+        });
+        child.stdout.on('data', (d) => { out += d; });
+        child.stderr.on('data', (d) => { err += d; });
+        child.on('error', () => resolve(null));
+        child.on('close', (exitCode) => resolve({
+          ok: exitCode === 0, output: out.slice(0, 8000),
+          error: exitCode === 0 ? undefined : err.slice(0, 1000) || ('exit ' + exitCode),
+        }));
+      });
+      if (result) return result;
+    }
+    return { ok: false, error: 'Python not found on this device' };
+  }
+  return { ok: false, error: 'unsupported language' };
+});
+
+
+/* Shell commands leave the sandbox: explicit user approval dialog
+   every time, timeout, output capped. */
+ipcMain.handle('run-shell', async (_e, payload = {}) => {
+  const command = String(payload.command || '').slice(0, 2000);
+  if (!command.trim()) return { ok: false, error: 'empty command' };
+  const { dialog } = require('electron');
+  const choice = await dialog.showMessageBox(win, {
+    type: 'warning', buttons: ['Run', 'Cancel'], defaultId: 1, cancelId: 1,
+    title: 'Nemo Terminal', message: 'Run this shell command on your device?',
+    detail: command,
+  });
+  if (choice.response !== 0) return { ok: false, error: 'cancelled by user' };
+  const { exec } = require('child_process');
+  return new Promise((resolve) => {
+    exec(command, { timeout: 15000, maxBuffer: 512 * 1024 }, (err, stdout, stderr) => {
+      resolve({ ok: !err, output: String(stdout || '').slice(0, 8000),
+        error: err ? String(stderr || err.message).slice(0, 1000) : undefined });
+    });
+  });
 });
 
 /* Save a chat image to the device (v0.4.8): native save dialog,

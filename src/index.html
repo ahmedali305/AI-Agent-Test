@@ -56,6 +56,10 @@
               <option value="local" data-i18n="modeLocal">محلي فقط</option>
             </select>
           </label>
+                    <div class="add-brain-row">
+            <button type="button" id="visionTestBtn" class="secondary-btn" data-i18n="visionTest">اختبر الرؤية</button>
+          </div>
+          <p id="visionStatus" class="hint" dir="auto"></p>
           <p class="hint" data-i18n-html="brainsHint"></p>
           <div id="brainsList" class="brains-list"></div>
           <div class="add-brain-row">
@@ -204,11 +208,40 @@
       <button type="button" id="micCancelBtn" class="mic-ctl mic-ctl-cancel hidden" data-i18n-title="micCancelTitle" data-i18n-aria="micCancelLabel" title="إلغاء التسجيل (Esc)" aria-label="إلغاء التسجيل"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
 
+    <section id="workPanel" class="work-panel hidden">
+      <div class="work-tabs">
+        <button type="button" id="tabTerminal" class="work-tab active">💻 Terminal</button>
+        <button type="button" id="tabPreview" class="work-tab">🌐 Preview</button>
+        <button type="button" id="closeWorkPanel" class="work-tab work-close" aria-label="×">×</button>
+      </div>
+      <div id="terminalPane" class="terminal-pane">
+        <pre id="terminalOutput" dir="ltr">$ Nemo Terminal — JS/Python sandbox, Shell asks approval first.</pre>
+        <div class="terminal-row">
+          <select id="terminalLang" aria-label="Terminal language">
+            <option value="javascript">JavaScript</option>
+            <option value="python">Python</option>
+            <option value="shell">Shell ⚠</option>
+          </select>
+          <input id="terminalInput" dir="ltr" placeholder="console.log(1+2)" />
+          <button type="button" id="terminalRun" class="secondary-btn">▶</button>
+        </div>
+      </div>
+      <div id="previewPane" class="preview-pane hidden">
+        <div class="preview-bar"><span id="previewName" dir="ltr">preview</span>
+          <button type="button" id="previewPdfToggle" class="secondary-btn hidden" title="PDF page / text page">📄</button>
+          <button type="button" id="previewDownload" class="secondary-btn">⬇</button></div>
+        <iframe id="previewFrame" sandbox="allow-scripts" title="Preview"></iframe>
+        <canvas id="previewCanvas" class="hidden" width="620" height="440"></canvas>
+        <pre id="previewText" class="hidden" dir="auto"></pre>
+      </div>
+    </section>
+    <div id="attachChips" class="attach-chips hidden"></div>
     <form id="composer" class="composer">
+      <button type="button" id="terminalBtn" class="round-btn" title="Terminal / Preview" aria-label="Terminal / Preview">💻</button>
       <button type="button" id="micBtn" class="round-btn" data-i18n-title="micSpeak" data-i18n-aria="micSpeak" title="اتكلم بالمايك" aria-label="اتكلم بالمايك" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></button>
-      <label class="round-btn" data-i18n-title="uploadDoc" data-i18n-aria="uploadDoc" title="ارفع صورة أو فيديو أو مستند" aria-label="ارفع صورة أو فيديو أو مستند" tabindex="0" id="imageLabel">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></svg>
-        <input id="imageInput" type="file" accept="image/*,video/*,audio/*,.pdf,.docx,.xlsx,.csv,.txt,.md" multiple hidden />
+      <label class="round-btn" data-i18n-title="uploadDoc" data-i18n-aria="uploadDoc" title="ارفع أي ملف 📎" aria-label="ارفع أي ملف" tabindex="0" id="imageLabel">
+        <span class="paperclip-icon" aria-hidden="true">📎</span>
+        <input id="imageInput" type="file" accept="*/*" multiple hidden />
       </label>
       <textarea id="input" rows="1" data-i18n-placeholder="composerPlaceholder" placeholder="اسألني أي حاجة…"></textarea>
       <button type="submit" id="sendBtn" class="send-btn" data-i18n-aria="send" aria-label="ابعت">↑</button>
@@ -237,6 +270,12 @@
   <script src="tts.js"></script>
   <script src="documents.js"></script>
   <script src="reminders.js"></script>
+  <script src="local-vision.js"></script>
+  <script src="attachments.js"></script>
+  <script src="experts.js"></script>
+  <script src="filemaker.js"></script>
+  <script src="encyclopedia.js"></script>
+  <script src="simulations.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

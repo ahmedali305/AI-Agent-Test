@@ -19,8 +19,15 @@
   function extensionForMime(m) {
     return VIDEO_EXTENSIONS[normalizeMime(m)]
       || ({ 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/ogg': 'ogg',
-        'audio/mp4': 'm4a', 'image/gif': 'gif', 'text/plain': 'srt' })[normalizeMime(m)]
-      || 'webm';
+        'audio/mp4': 'm4a', 'image/gif': 'gif', 'image/png': 'png',
+        'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/svg+xml': 'svg',
+        'text/plain': 'txt', 'text/markdown': 'md', 'text/calendar': 'ics',
+        'text/csv': 'csv', 'text/html': 'html', 'application/pdf': 'pdf',
+        'application/json': 'json',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+        'application/zip': 'zip' })[normalizeMime(m)]
+      || 'bin';
   }
   function validateVideoFile(file) {
     if (!file) return { ok: false, code: 'no-file' };

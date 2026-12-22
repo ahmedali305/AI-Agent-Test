@@ -104,7 +104,7 @@ function check(name, fn) { return Promise.resolve().then(fn).then(() => { passed
       'saved OFF migrated to ON on load');
     // the search gate itself no longer consults the setting at all
     assert.ok(!app.includes('searchEnabled !== false'), 'gate unconditional');
-    assert.ok(app.includes('if (!image && Search.needsSearch(text, agent.id))'),
+    assert.ok(app.includes('Search.needsSearch(text, agent.id)') && app.includes('Experts.EXPERTS.some'),
       'informational questions always searched');
     // import ignores an OFF from an old export file
     assert.ok(app.includes('s.searchEnabled = true; // v0.6.2'),

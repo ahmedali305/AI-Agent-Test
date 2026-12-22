@@ -1,0 +1,25 @@
+'use strict';
+const assert = require('assert');
+const E = require('../src/experts.js');
+const Code = require('../src/code-agent.js');
+const { runJs } = require('../src/code-runner.js');
+let n = 0; const ok = (c, m) => { assert.ok(c, m); n += 1; };
+const route = (t) => (E.routeExpert(t, Code.matchesKeyword) || {}).id;
+ok(route('اشرح machine learning و pytorch') === 'ml', 'ml route');
+ok(route('عايز NLP تحليل مشاعر') === 'nlp', 'nlp route');
+ok(route('ازاي احمي موقعي من xss و owasp') === 'cyber', 'cyber route');
+ok(route('مشكلة flexbox في css') === 'frontend', 'frontend route');
+ok(route('اعمل rest api و database') === 'backend', 'backend route');
+ok(route('كود python و pandas') === 'python', 'python route');
+ok(route('javascript async await') === 'javascript', 'js route');
+ok(E.EXPERTS.every((e) => /version-aware/.test(e.persona)), 'version-aware personas');
+ok(/DEFENSIVE/.test(E.EXPERTS.find((e) => e.id === 'cyber').persona), 'cyber defensive');
+const blocks = E.extractCodeBlocks('hi\n```python\nprint(1)\n```\n```js\nconsole.log(2)\n```');
+ok(blocks.length === 2 && E.runnableLang(blocks[0].lang) === 'python'
+  && E.runnableLang(blocks[1].lang) === 'javascript', 'code blocks');
+ok(E.wantsRun('شغل الكود ده') && E.wantsRun('run the code'), 'wants run');
+ok(runJs('console.log(1+2)').output === '3', 'js sandbox output');
+ok(runJs('require("fs")').ok === false, 'js sandbox no require');
+ok(runJs('process.exit()').ok === false, 'js sandbox no process');
+ok(runJs('while(true){}').ok === false, 'js sandbox timeout');
+console.log(`experts: ${n} checks passed`);

@@ -25,6 +25,12 @@ const Veo = window.NemoVeo;
 const Tts = window.NemoTts;
 const Docs = window.NemoDocuments;
 const Reminders = window.NemoReminders;
+const LocalVision = window.NemoLocalVision;
+const Attach = window.NemoAttachments;
+const Experts = window.NemoExperts;
+const FileMaker = window.NemoFileMaker;
+const Encyclopedia = window.NemoEncyclopedia;
+const Simulations = window.NemoSimulations;
 /* Reply language (v0.5.1, Ahmed): every RESULT follows the language
    he typed/spoke in, independent of app UI language. rt() = result
    strings in the reply language; t() = UI chrome in app language.
@@ -90,31 +96,32 @@ const AGENTS = [
     keywords: ['pdf', 'مستند', 'document', 'ملف', 'لخص الملف', 'تقرير', 'report', 'résumé'] },
   { id: 'video', nameKey: 'agentVideo', persona: 'You are a video specialist: Nemo generates animated videos (Veo with a Gemini key), searches web video, describes/summarizes/transcribes attached video, and edits locally (trim, merge, speed, captions, GIF, resize, convert). Verify generated video frames before sending, state actual duration, never claim free true text-to-video.',
     keywords: ['اعمل فيديو', 'إنشاء فيديو', 'create video', 'generate video', 'فيديو من نص', 'video prompt'] },
-  { id: 'accounting', nameKey: 'agentAccounting', persona: 'You are an accounting and finance expert: bookkeeping, taxes, budgets, financial statements. Show calculations step by step and note that tax rules vary by country.',
-    keywords: ['محاسبة', 'accounting', 'ضرائب', 'tax', 'ميزانية', 'budget', 'قيود', 'فاتورة', 'invoice', 'أرباح', 'comptabilité', 'contabilidad', 'buchhaltung'] },
-  { id: 'law', nameKey: 'agentLaw', persona: 'You are a law and rights expert. Explain legal concepts clearly, note jurisdiction differences, and state this is general information, not legal advice.',
-    keywords: ['قانون', 'حقوق', 'law', 'legal', 'محكمة', 'court', 'عقد', 'contract', 'دستور', 'droit', 'derecho', 'recht'] },
   { id: 'literature', nameKey: 'agentLiterature', persona: 'You are a literature and language expert: poetry, novels, rhetoric, literary analysis, and writing in any language.',
     keywords: ['أدب', 'literature', 'شعر', 'poetry', 'رواية', 'novel', 'بلاغة', 'قصيدة', 'poem', 'littérature', 'literatura', 'literatur'] },
   { id: 'science', nameKey: 'agentScience', persona: 'You are a science encyclopedia: physics, chemistry, biology, astronomy. Explain precisely with examples and units.',
     keywords: ['فيزياء', 'physics', 'كيمياء', 'chemistry', 'أحياء', 'biology', 'فلك', 'astronomy', 'علمي', 'science', 'ciencia', 'wissenschaft'] },
-  { id: 'math', nameKey: 'agentMath', persona: 'You are a mathematics expert. Solve step by step, show formulas, and verify the result.',
-    keywords: ['رياضيات', 'math', 'معادلة', 'equation', 'تفاضل', 'تكامل', 'calculus', 'algebra', 'جبر', 'هندسة رياضية', 'matemáticas', 'mathematik'] },
-  { id: 'engineering', nameKey: 'agentEngineering', persona: 'You are an engineering expert across electrical, mechanical, civil, and software engineering. Give practical, standards-aware answers.',
-    keywords: ['هندسة', 'engineering', 'كهرباء', 'ميكانيكا', 'إلكترونيات', 'electronics', 'ingénierie', 'ingeniería'] },
   { id: 'business', nameKey: 'agentBusiness', persona: 'You are a business and marketing expert: management, marketing, startups, sales, and strategy with practical steps.',
     keywords: ['تسويق', 'marketing', 'إدارة أعمال', 'business', 'مشروع تجاري', 'startup', 'مبيعات', 'sales', 'negocios', 'geschäft'] },
   { id: 'health', nameKey: 'agentHealth', persona: 'You provide general health information only, clearly state you are not a doctor, and advise seeing a professional for diagnosis or treatment.',
     keywords: ['صحة', 'health', 'طب', 'medicine', 'أعراض', 'symptoms', 'دواء', 'santé', 'salud', 'gesundheit'] },
+  ...Experts.EXPERTS,
+  /* Encyclopedia domains win id collisions (v0.7.2): math / law /
+     accounting / engineering exist ONLY here now — the old base
+     duplicates shadowed these personas via AGENTS.find(). */
+  ...Encyclopedia.DOMAINS,
   { id: 'general', nameKey: 'agentGeneral', persona: 'You are a helpful personal assistant.',
     keywords: [] },
-];
+].filter((agent, i, all) => !all.slice(i + 1).some((a) => a.id === agent.id));
 
 let attachedImage = null; // data URL
 let lastImageInChat = null; // last generated/uploaded image (contextual edits)
+let lastImageSubject = ''; // subject of last image (style-edit anchor)
+let lastVisionDiag = ''; // exact vision-chain diagnosis for details
 let lastVideoInChat = null; // last video blob/url (contextual style)
 let lastMediaKind = null; // 'image' | 'video' — contextual style targets newest
 let attachedImages = []; // all attached (collage)
+let attachedFiles = []; // paperclip: ANY file [{id,file,kind,dataUrl,parsed}]
+let attachedGeneric = []; // archive/code/unknown entries for send
 let sending = false;
 let lastSendCtx = null; // {text,image,images} for ↻ regenerate // chat switching/new/delete are locked while a reply is pending
 
@@ -321,7 +328,7 @@ function renderMessage(text, kind = 'assistant', imageDataUrl = null, beforeEl =
       const btn = document.createElement('button');
       btn.type = 'button'; btn.className = 'secondary-btn file-download';
       btn.textContent = `⬇ ${media.name || 'file'}`;
-      btn.addEventListener('click', () => downloadBlob(media.blob, media.mime, 'nemo-subtitles'));
+      btn.addEventListener('click', () => downloadBlob(media.blob, media.mime, 'nemo-file', media.name || 'nemo-file.txt'));
       wrap.appendChild(btn);
     }
     div.appendChild(wrap);
@@ -466,6 +473,49 @@ function attachRegenerate(div) {
   row.appendChild(btn);
   div.after(row);
 }
+
+/* ▶ Run code (v0.7.1): JS/Python sandbox, output shown, one
+   auto-fix loop via the brain on error. */
+function attachRunCode(div, text) {
+  const blocks = Experts.extractCodeBlocks(text)
+    .filter((b) => Experts.runnableLang(b.lang));
+  if (!blocks.length || !window.desktop || !window.desktop.runCode) return;
+  const row = document.createElement('div'); row.className = 'regen-row';
+  const btn = document.createElement('button');
+  btn.type = 'button'; btn.className = 'regen-btn';
+  btn.textContent = '▶ Run';
+  btn.addEventListener('click', async () => {
+    btn.disabled = true; btn.textContent = '⏳';
+    const block = blocks[0];
+    const lang = Experts.runnableLang(block.lang);
+    let result = await window.desktop.runCode({ lang, code: block.code });
+    let note = '';
+    if (!result.ok) {
+      try {
+        const agent = routeAgent(block.code);
+        const fix = await askBrain(agent,
+          'Fix this ' + lang + ' code. Error: ' + result.error
+          + '\nReply with ONLY the corrected code in one fenced block.\n```' + lang + '\n'
+          + block.code + '\n```', null, [], null, '', false, null, currentReplyLang);
+        const fixed = Experts.extractCodeBlocks(fix.text)[0];
+        if (fixed) {
+          result = await window.desktop.runCode({ lang, code: fixed.code });
+          note = '\n— auto-fixed code —\n' + fixed.code;
+        }
+      } catch (_) {}
+    }
+    const out = document.createElement('pre');
+    out.className = 'code-output'; out.dir = 'ltr';
+    out.textContent = (result.ok ? '✅ ' : '❌ ')
+      + (result.output || '') + (result.error ? '\n' + result.error : '') + note;
+    row.after(out);
+    btn.disabled = false; btn.textContent = '▶ Run';
+    smoothScrollToBottom();
+  });
+  row.appendChild(btn);
+  div.after(row);
+}
+
 function finalizeAssistant(div, text, meta = null, lang = null) {
   div.classList.remove('typing', 'streaming');
   div.textContent = text;
@@ -475,6 +525,7 @@ function finalizeAssistant(div, text, meta = null, lang = null) {
   persistChats();
   if (meta && (meta.sources?.length || meta.confidence)) renderSources(meta.sources || [], meta.confidence, l);
   attachRegenerate(div);
+  attachRunCode(div, text);
   smoothScrollToBottom();
 }
 
@@ -565,6 +616,14 @@ function spawnAgentChip(agent) {
 function routeAgent(text) {
   if (Video.detectVideoIntent(text, { hasVideo: !!attachedVideo })) return AGENTS.find((a) => a.id === 'video');
   if (ImageGen.detectImageIntent(text)) return AGENTS.find((a) => a.id === 'image');
+  /* Encyclopedia first (v0.7.2): curriculum priority when a school
+     level (or country + curriculum wording) is detected over the
+     subject; ة/ه-normalized keyword matching inside routeDomain /
+     matchesKeyword («المادة الفعالة» -> Medicine). */
+  const domain = Encyclopedia.routeDomain(text, CodeAgent.matchesKeyword);
+  if (domain) return AGENTS.find((a) => a.id === domain.id);
+  const expert = Experts.routeExpert(text, CodeAgent.matchesKeyword);
+  if (expert) return AGENTS.find((a) => a.id === expert.id);
   // Any pasted code / error message goes straight to the Code Agent.
   if (CodeAgent.looksLikeCode(text)) return AGENTS.find((a) => a.id === 'code');
   for (const agent of AGENTS) {
@@ -739,6 +798,7 @@ async function buildVisionQueue(s) {
      4) empty -> moondream guidance. OpenRouter model resolved
      dynamically from /models so retired ids never get called. */
   let localVisionModel = null;
+  lastVisionDiag = '';
   const localBrain = (s.brains || []).find((b) => b.kind === 'local');
   if (s.mode !== 'cloud') {
     /* Always probe Ollama directly (v0.6.0): moondream pulled but
@@ -746,6 +806,7 @@ async function buildVisionQueue(s) {
     const probe = await probeOllamaVision(localBrain, (url, opts) => fetch(url, opts));
     localVisionModel = probe.model;
     window.__nemoVisionDetail = probe.detail;
+    lastVisionDiag = probe.detail;
   }
   let queue = visionBrains(s.brains, { localVisionModel });
   if (localVisionModel && !queue.some((b) => b.kind === 'local')) {
@@ -766,6 +827,12 @@ async function buildVisionQueue(s) {
   if (s.mode === 'cloud') queue = queue.filter((b) => b.kind !== 'local');
   if (!navigator.onLine) queue = queue.filter((b) => b.kind === 'local');
   else if (s.mode !== 'local') queue.push({ ...POLLINATIONS_VISION });
+  lastVisionDiag = [lastVisionDiag,
+    'Vision queue: ' + (queue.map((b) => b.name + '/' + b.model).join(', ') || '(empty)'),
+    'Local built-in vision: ' + (window.desktop && window.desktop.captionLocalVision
+      ? LocalVision.MODEL.id + ' (auto-download once, then offline)' : 'unavailable in browser preview'),
+  ].filter(Boolean).join('\n');
+  window.__nemoVisionDetail = lastVisionDiag;
   return queue;
 }
 /* Provider detail as an expandable note (v0.5.1): the reply stays
@@ -865,14 +932,79 @@ async function enhanceImagePrompt(text, agent) {
     return p.length > 3 ? p.slice(0, 800) : text;
   } catch (_) { return text; }
 }
-async function verifyGeneratedImage(dataUrl, request, agent, s) {
+/* Guaranteed local floor (v0.7.1): caption on-device, auto-download
+   once with progress, then offline. Cloud/moondream preferred. */
+async function localVisionCaption(dataUrl, onProgress) {
+  if (!window.desktop || !window.desktop.captionLocalVision) return null;
+  let off = null;
+  try {
+    if (onProgress && window.desktop.onLocalVisionProgress) {
+      const files = new Map();
+      const expected = LocalVision.MODEL.downloadMB * 1e6;
+      off = window.desktop.onLocalVisionProgress((p) => {
+        if (!p) return;
+        if (p.file && (p.total || p.loaded)) {
+          const prev = files.get(p.file) || { loaded: 0, total: 0 };
+          files.set(p.file, { loaded: Math.max(prev.loaded, p.loaded || 0),
+            total: Math.max(prev.total, p.total || 0) });
+        }
+        let loaded = 0, known = 0;
+        for (const f of files.values()) { loaded += f.total ? Math.min(f.loaded, f.total) : f.loaded; known += f.total; }
+        const denom = Math.max(expected, known);
+        const pct = denom ? Math.min(99, Math.floor(loaded / denom * 100)) : 0;
+        onProgress(pct);
+      });
+    }
+    const img = await prepareVisionImage(dataUrl, 768, 1500000);
+    const r = await window.desktop.captionLocalVision({ dataUrl: img || dataUrl });
+    if (r && r.ok) return r.caption;
+    lastVisionDiag += '\nLocal vision: ' + ((r && (r.code
+      + ' cause=' + (r.causeCode || 'unknown')
+      + (r.url ? ' url=' + r.url : '')
+      + ' ' + (r.message || ''))) || 'failed');
+    window.__nemoVisionDetail = lastVisionDiag;
+    return null;
+  } catch (err) {
+    lastVisionDiag += '\nLocal vision error: ' + String(err && err.message || err);
+    return null;
+  } finally { if (off) off(); }
+}
+async function localCaptionReply(image, question, agent, onProgress) {
+  const caption = await localVisionCaption(image, onProgress);
+  if (!caption) return null;
+  try {
+    const r = await askBrain(agent,
+      'Answer the user question about an image using ONLY this on-device caption: "'
+      + caption + '". If the caption does not contain the answer, say so honestly. Question: '
+      + (question || 'Describe this image.'), null, [], null, '', false, null, currentReplyLang);
+    return r.text.trim();
+  } catch (_) { return caption; }
+}
+async function verifyGeneratedImage(dataUrl, request, agent, s, onProgress) {
   const queue = await buildVisionQueue(s);
-  if (!queue.length) return null;
   const img = await prepareVisionImage(dataUrl);
-  if (!img) return null;
-  const tiny = await prepareVisionImage(dataUrl, 256, 12000);
-  const r = await askBrain(agent, ImageGen.verifyPrompt(request, Lang.nameFor(currentReplyLang)), img, [], null, '', false, queue, null, tiny);
-  return ImageGen.parseVerdict(r.text);
+  if (queue.length && img) {
+    try {
+      const tiny = await prepareVisionImage(dataUrl, 256, 12000);
+      const r = await askBrain(agent, ImageGen.verifyPrompt(request, Lang.nameFor(currentReplyLang)), img, [], null, '', false, queue, null, tiny);
+      const verdict = ImageGen.parseVerdict(r.text);
+      if (verdict) return { ...verdict, source: 'vision-brain', detail: lastVisionDiag };
+      lastVisionDiag += '\nVision brain reply unparseable: ' + String(r.text || '').slice(0, 160);
+    } catch (err) {
+      const attempts = (err && err.attempts) || [];
+      lastVisionDiag += '\nVision attempts: ' + attempts.map((a) =>
+        a.name + '=' + (a.ok ? 'ok' : (a.status || a.code || 'fail') + ' ' + (a.detail || ''))).join(' | ');
+    }
+  }
+  /* Never «no vision» after setup: local caption floor. */
+  const caption = await localVisionCaption(dataUrl, onProgress);
+  if (caption) {
+    const verdict = LocalVision.captionVerdict(caption, request);
+    if (verdict) return { ...verdict, source: 'local-vision', detail: lastVisionDiag + '\nLocal caption: ' + caption };
+    return { match: null, issues: caption, source: 'local-vision-caption',
+      detail: lastVisionDiag + '\nLocal caption: ' + caption };
+  }
+  return { match: null, issues: '', source: 'none', detail: lastVisionDiag };
 }
 async function canvasTransform(dataUrl, { format = 'jpg', maxEdge = 4096, quality = 0.85 } = {}) {
   const img = new Image();
@@ -890,8 +1022,9 @@ async function canvasTransform(dataUrl, { format = 'jpg', maxEdge = 4096, qualit
 async function handleImageTool(intent, text, image, bubble, agent, images = [], webIndex = 0) {
   const s = loadSettings();
   const finishText = (reply) => { bubble.remove(); const d = addMessage(reply, 'assistant'); attachRegenerate(d); return d; };
-  const finishImage = (note, dataUrl) => { bubble.remove();
+  const finishImage = (note, dataUrl, detail) => { bubble.remove();
     const div = addMessage(note, 'assistant', dataUrl); attachRegenerate(div);
+    if (detail) appendProviderDetail(div, detail);
     const im = div.querySelector('img'); if (im) im.addEventListener('load', smoothScrollToBottom);
     setTimeout(smoothScrollToBottom, 350); return div; };
   if (intent.type !== 'generate' && intent.type !== 'websearch' && !image) { finishText(rt('attachImageFirst')); return; }
@@ -929,7 +1062,7 @@ async function handleImageTool(intent, text, image, bubble, agent, images = [], 
       /* Relevance check with the vision chain when available. */
       let verdict = null;
       try { verdict = await verifyGeneratedImage(dataUrl, q, agent, s); } catch (_) {}
-      if (verdict && !verdict.match && attempt === 0 && results.length > 1) {
+      if (verdict && verdict.match === false && attempt === 0 && results.length > 1) {
         idx = (idx + 1) % results.length; continue;
       }
       const div = finishImage(rt('webImageCaption', { title: item.title }), dataUrl);
@@ -956,29 +1089,34 @@ async function handleImageTool(intent, text, image, bubble, agent, images = [], 
     let dataUrl;
     try { dataUrl = await generateImageOnce(prompt, s); }
     catch (err) { finishText(rt('imageGenFailed', { reason: String(err.message || err).slice(0, 160) })); return; }
+    lastImageSubject = text;
     bubble.textContent = rt('verifyingImage');
     let verdict = null;
-    try { verdict = await verifyGeneratedImage(dataUrl, text, agent, s); } catch (_) {}
-    if (verdict && verdict.match) { finishImage(rt('imageVerified'), dataUrl); return; }
-    if (verdict && !verdict.match) {
+    try { verdict = await verifyGeneratedImage(dataUrl, text, agent, s,
+      (pct) => { bubble.textContent = rt('visionDownloading', { pct }); }); } catch (_) {}
+    if (verdict && verdict.match === true) { finishImage(rt('imageVerified'), dataUrl, verdict.detail); return; }
+    if (verdict && verdict.match === false) {
       bubble.textContent = rt('drawingImage');
       try {
         const retry = await generateImageOnce(verdict.correctedPrompt || prompt, s);
         bubble.textContent = rt('verifyingImage');
         let v2 = null;
-        try { v2 = await verifyGeneratedImage(retry, text, agent, s); } catch (_) {}
-        if (v2 && v2.match) { finishImage(rt('imageVerified'), retry); return; }
-        finishImage(rt('imageMismatch', { issues: (v2 && v2.issues) || verdict.issues || '—' }), retry);
+        try { v2 = await verifyGeneratedImage(retry, text, agent, s, (pct) => { bubble.textContent = rt('visionDownloading', { pct }); }); } catch (_) {}
+        if (v2 && v2.match === true) { finishImage(rt('imageVerified'), retry, v2.detail); return; }
+        finishImage(rt('imageMismatch', { issues: (v2 && v2.issues) || verdict.issues || '—' }), retry, (v2 && v2.detail) || verdict.detail);
         return;
       } catch (_) {
-        finishImage(rt('imageMismatch', { issues: verdict.issues || '—' }), dataUrl); return;
+        finishImage(rt('imageMismatch', { issues: verdict.issues || '—' }), dataUrl, verdict.detail); return;
       }
     }
-    finishImage(rt('imageUnverified'), dataUrl); return;
+    finishImage(rt('imageUnverified'), dataUrl, verdict && verdict.detail); return;
   }
   if (intent.type === 'ocr') {
     const queue = await buildVisionQueue(s);
-    if (!queue.length) { appendMoondreamOffer(finishText(rt('visionNoModel'))); return; }
+    if (!queue.length) {
+      const cap = await localVisionCaption(image, (pct) => { bubble.textContent = rt('visionDownloading', { pct }); });
+      finishText(cap || rt('visionNoModel')); return;
+    }
     const img = await prepareVisionImage(image);
     if (!img) { finishText(rt('visionBadImage')); return; }
     try {
@@ -986,11 +1124,12 @@ async function handleImageTool(intent, text, image, bubble, agent, images = [], 
       const r = await askBrain(agent, ImageGen.OCR_PROMPT, img, [], null, '', false, queue, null, tiny);
       finishText(r.text.trim() === '[no text]' ? rt('ocrNoText') : r.text.trim());
     } catch (err) {
+      const cap = await localVisionCaption(image,
+        (pct) => { bubble.textContent = rt('visionDownloading', { pct }); });
       const failed = (err.attempts || []).find((a) => !a.ok);
-      const reply = rt('visionFailed', { name: failed ? failed.name : 'Vision', reason: attemptReasonText(failed) });
+      const reply = cap || rt('visionFailed', { name: failed ? failed.name : 'Vision', reason: attemptReasonText(failed) });
       const detail = [...(err.attempts || [])].reverse().find((a) => !a.ok && a.detail);
-      appendProviderDetail(finishText(reply), detail && detail.detail);
-      appendMoondreamOffer(messagesEl.querySelector('.msg-assistant:last-of-type'));
+      appendProviderDetail(finishText(reply), (detail && detail.detail) || lastVisionDiag);
     }
     return;
   }
@@ -1128,17 +1267,29 @@ async function handleImageTool(intent, text, image, bubble, agent, images = [], 
   }
   if (intent.type === 'chart') {
     const queue = await buildVisionQueue(s);
-    if (!queue.length) { appendMoondreamOffer(finishText(rt('visionNoModel'))); return; }
+    if (!queue.length) {
+      const reply = await localCaptionReply(image, text, agent,
+        (pct) => { bubble.textContent = rt('visionDownloading', { pct }); });
+      finishText(reply || rt('visionNoModel')); return;
+    }
     try {
       const img = await prepareVisionImage(image);
       const r = await askBrain(agent, ImageGen.chartPrompt(Lang.nameFor(currentReplyLang)) + ' User request: ' + text, img, [], null, '', false, queue);
       finishText(r.text.trim());
-    } catch (_) { finishText(rt('visionFailed',{name:'Vision',reason:rt('reasonBadRequest')})); }
+    } catch (_) {
+      const reply = await localCaptionReply(image, text, agent,
+        (pct) => { bubble.textContent = rt('visionDownloading', { pct }); });
+      finishText(reply || rt('visionFailed',{name:'Vision',reason:rt('reasonBadRequest')}));
+    }
     return;
   }
   if (intent.type === 'edit') {
     if (!navigator.onLine) { finishText(rt('imageGenFailed',{reason:rt('reasonNetwork')})); return; }
-    bubble.textContent = rt('drawingImage');
+    bubble.textContent = rt('verifyingImage');
+    /* Subject anchor (v0.7.1): Ahmed's cartoon dog became an unrelated
+       woman because vision description failed silently and the prompt
+       had no subject. Now: vision-brain description -> local caption
+       floor -> remembered subject. Never generate subject-less. */
     let description = '';
     try {
       const queue = await buildVisionQueue(s);
@@ -1148,27 +1299,49 @@ async function handleImageTool(intent, text, image, bubble, agent, images = [], 
         description = r.text.trim();
       }
     } catch (_) {}
-    const stylePhrase = intent.style || ImageGen.parseStyle(text);
-    const prompt = await enhanceImagePrompt(
-      (description ? 'Original image: '+description+'. ' : '')
-      + 'Edit request: ' + text
-      + (stylePhrase ? '. Convert the whole image to this style, keeping the same subject and composition: ' + stylePhrase : ''), agent);
-    let dataUrl;
-    try { dataUrl = await generateImageOnce(prompt, s); }
-    catch (err) { finishText(rt('imageGenFailed',{reason:String(err.message||err).slice(0,160)})); return; }
-    bubble.textContent = rt('verifyingImage');
-    let verdict=null;
-    try { verdict = await verifyGeneratedImage(dataUrl, text, agent, s); } catch (_) {}
-    if (verdict && verdict.match) { finishImage(rt('imageVerified'), dataUrl); return; }
-    if (verdict && !verdict.match) {
-      try {
-        const retry = await generateImageOnce(verdict.correctedPrompt || prompt, s);
-        let v2=null; try { v2 = await verifyGeneratedImage(retry, text, agent, s); } catch (_) {}
-        if (v2 && v2.match) { finishImage(rt('imageVerified'), retry); return; }
-        finishImage(rt('imageMismatch',{issues:(v2&&v2.issues)||verdict.issues||'—'}), retry); return;
-      } catch (_) {}
+    if (!description) {
+      description = await localVisionCaption(image,
+        (pct) => { bubble.textContent = rt('visionDownloading', { pct }); }) || '';
     }
-    finishImage(verdict ? rt('imageMismatch',{issues:verdict.issues||'—'}) : rt('imageUnverified'), dataUrl);
+    if (!description && lastImageSubject) description = lastImageSubject;
+    if (!description) {
+      const d = finishText(rt('imageUnverified'));
+      appendProviderDetail(d, lastVisionDiag);
+      return;
+    }
+    const stylePhrase = intent.style || ImageGen.parseStyle(text);
+    bubble.textContent = rt('drawingImage');
+    let prompt = LocalVision.stylePrompt(description, stylePhrase, text);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let dataUrl;
+      try { dataUrl = await generateImageOnce(prompt, s); }
+      catch (err) { finishText(rt('imageGenFailed',{reason:String(err.message||err).slice(0,160)})); return; }
+      bubble.textContent = rt('verifyingImage');
+      const newCaption = await localVisionCaption(dataUrl, (pct) => { bubble.textContent = rt('visionDownloading', { pct }); });
+      const preserved = newCaption
+        ? LocalVision.subjectPreserved(description, newCaption) : null;
+      const verdict = await verifyGeneratedImage(dataUrl, description, agent, s);
+      const okSubject = preserved === true || (preserved === null && verdict && verdict.match === true);
+      if (okSubject) {
+        lastImageSubject = description;
+        finishImage(rt('imageVerified'), dataUrl,
+          [lastVisionDiag, 'Original: ' + description,
+           newCaption ? 'Result caption: ' + newCaption : ''].filter(Boolean).join('\n'));
+        return;
+      }
+      /* Unrelated subject: retry stronger once, then REJECT — never
+         send Ahmed a random woman instead of his cartoon dog. */
+      prompt = LocalVision.stylePrompt(description, stylePhrase, text)
+        + ' IMPORTANT: the previous attempt changed the subject. The subject MUST be exactly: '
+        + description + '. No people unless the original has people.';
+      if (attempt === 1) {
+        const d = finishText(rt('imageMismatch', { issues: newCaption || (verdict && verdict.issues) || 'subject changed' }));
+        appendProviderDetail(d, [lastVisionDiag, 'Original: ' + description,
+          'Rejected result caption: ' + (newCaption || '—')].join('\n'));
+        return;
+      }
+      bubble.textContent = rt('drawingImage');
+    }
     return;
   }
   if (intent.type === 'convert') {
@@ -1265,8 +1438,8 @@ async function handleDocument(doc, text, bubble, agent) {
     addMessage(rt('docFailed', { reason: String((err && err.message) || err).slice(0, 140) }), 'assistant');
   }
 }
-function downloadBlob(blob, mime, prefix) {
-  const filename = Video.downloadFilename(mime || blob.type, new Date(), prefix);
+function downloadBlob(blob, mime, prefix, exactName) {
+  const filename = exactName || Video.downloadFilename(mime || blob.type, new Date(), prefix);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = filename;
@@ -1527,38 +1700,64 @@ async function decodeAudio16k(blob) {
   return { samples: rendered.getChannelData(0), duration: dur, decoded };
 }
 async function transcribeVideo(blob, s) {
+  /* v0.7.2: distinguish "transcription ran, no speech" from
+     "transcription unavailable" (Whisper model missing/failed, no
+     cloud key, cloud error). The old code swallowed every failure
+     and callers reported «no speech detected» for a missing model. */
   const { samples, duration } = await decodeAudio16k(blob);
   const chunkLen = 16000 * 110;
   const parts = [];
+  const reasons = [];
+  let chunksRun = 0; let chunksFailed = 0;
   for (let off = 0; off < samples.length; off += chunkLen) {
     const slice = samples.slice(off, off + chunkLen);
-    let text = '';
+    let text = ''; let ran = false;
     if (window.desktop && window.desktop.transcribeLocal) {
-      const r = await window.desktop.transcribeLocal({
-        samples: slice, language: 'auto',
-        quality: s.micQuality || 'fast', online: navigator.onLine,
-        preferredLanguage: currentReplyLang,
-      });
-      if (r && r.ok) text = r.text || '';
+      try {
+        const r = await window.desktop.transcribeLocal({
+          samples: slice, language: 'auto',
+          quality: s.micQuality || 'fast', online: navigator.onLine,
+          preferredLanguage: currentReplyLang,
+        });
+        if (r && r.ok) { ran = true; text = r.text || ''; }
+        else reasons.push('local Whisper: ' + ((r && r.code) || 'failed')
+          + ((r && r.message) ? ' (' + String(r.message).slice(0, 120) + ')' : ''));
+      } catch (err) {
+        reasons.push('local Whisper: ' + String((err && err.message) || err).slice(0, 120));
+      }
+    } else {
+      reasons.push('local Whisper unavailable (desktop app required)');
     }
     if (!text) { // cloud Whisper via saved Groq/OpenAI key
       const brain = (s.brains || []).find((b) => b.apiKey
         && /(groq\.com|openai\.com)/.test(b.baseUrl || ''));
       if (brain) {
-        const wav = encodeWav(slice, 16000);
-        const form = new FormData();
-        form.append('file', wav, 'audio.wav');
-        form.append('model', /groq/.test(brain.baseUrl) ? 'whisper-large-v3-turbo' : 'whisper-1');
-        const res = await fetch(`${String(brain.baseUrl).replace(/\/$/, '')}/audio/transcriptions`, {
-          method: 'POST', headers: { Authorization: `Bearer ${brain.apiKey}` }, body: form,
-        });
-        if (res.ok) text = (await res.json()).text || '';
+        try {
+          const wav = encodeWav(slice, 16000);
+          const form = new FormData();
+          form.append('file', wav, 'audio.wav');
+          form.append('model', /groq/.test(brain.baseUrl) ? 'whisper-large-v3-turbo' : 'whisper-1');
+          const res = await fetch(`${String(brain.baseUrl).replace(/\/$/, '')}/audio/transcriptions`, {
+            method: 'POST', headers: { Authorization: `Bearer ${brain.apiKey}` }, body: form,
+          });
+          if (res.ok) { ran = true; text = (await res.json()).text || ''; }
+          else reasons.push('cloud Whisper: HTTP ' + res.status);
+        } catch (err) {
+          reasons.push('cloud Whisper: ' + String((err && err.message) || err).slice(0, 120));
+        }
+      } else if (!ran) {
+        reasons.push('no Groq/OpenAI key saved for cloud Whisper');
       }
     }
+    if (ran) chunksRun += 1; else chunksFailed += 1;
     if (text.trim()) parts.push(text.trim());
   }
   const text = parts.join(' ');
-  return { text, duration, segments: Video.segmentsFromText(text, duration) };
+  const error = (!text && chunksFailed > 0 && chunksRun === 0)
+    ? { code: 'transcription-unavailable',
+        message: [...new Set(reasons)].join('; ') || 'transcription unavailable' }
+    : null;
+  return { text, duration, segments: Video.segmentsFromText(text, duration), error };
 }
 function encodeWav(samples, rate) {
   const buffer = new ArrayBuffer(44 + samples.length * 2);
@@ -1805,21 +2004,33 @@ async function handleVideoTool(intent, text, bubble, agent, ctx) {
     bubble.textContent = rt('processingVideo');
     if (intent.type === 'describe' || intent.type === 'summarize') {
       const queue = await buildVisionQueue(s);
-      let transcript = '';
-      try { transcript = (await transcribeVideo(video.blob, s)).text; } catch (_) {}
-      if (!queue.length && !transcript) {
-        appendMoondreamOffer(finishText(rt('visionNoModel'))); return;
-      }
+      let transcript = ''; let transcriptError = null;
+      try { const tr = await transcribeVideo(video.blob, s);
+        transcript = tr.text; transcriptError = tr.error; }
+      catch (err) { transcriptError = { message: String((err && err.message) || err) }; }
       let visual = '';
+      const grid = await framesGrid(video.blob, dur);
       if (queue.length) {
-        const grid = await framesGrid(video.blob, dur);
-        const img = await prepareVisionImage(grid);
-        const tiny = await prepareVisionImage(grid, 256, 12000);
-        const ask = intent.type === 'summarize'
-          ? `These are 4 frames from one video in order. Summarize the video in ${Lang.nameFor(currentReplyLang)}.`
-          : `These are 4 frames from one video in order. Describe what happens in the video in ${Lang.nameFor(currentReplyLang)}.`;
-        const r = await askBrain(agent, ask, img, [], null, '', false, queue, null, tiny);
-        visual = r.text.trim();
+        try {
+          const img = await prepareVisionImage(grid);
+          const tiny = await prepareVisionImage(grid, 256, 12000);
+          const ask = (intent.type === 'summarize'
+            ? `These are 4 frames from one video in order. Summarize the video in ${Lang.nameFor(currentReplyLang)}.`
+            : `These are 4 frames from one video in order. Describe what happens in the video in ${Lang.nameFor(currentReplyLang)}.`)
+            + '\nUser request and any other attached file content:\n' + text;
+          const r = await askBrain(agent, ask, img, [], null, '', false, queue, null, tiny);
+          visual = r.text.trim();
+        } catch (_) { visual = ''; }
+      }
+      if (!visual) {
+        visual = await localCaptionReply(grid, text, agent,
+          (pct) => { bubble.textContent = rt('visionDownloading', { pct }); }) || '';
+      }
+      if (!visual && !transcript) {
+        finishText(transcriptError
+          ? rt('transcriptionUnavailable', { reason: transcriptError.message }) + '\n' + rt('visionNoModel')
+          : rt('visionNoModel'));
+        return;
       }
       const parts = [visual];
       if (transcript) parts.push(transcript);
@@ -1828,8 +2039,13 @@ async function handleVideoTool(intent, text, bubble, agent, ctx) {
     }
     if (intent.type === 'transcribe' || intent.type === 'captions') {
       bubble.textContent = rt('transcribingVideo');
-      const { text: transcript, segments } = await transcribeVideo(video.blob, s);
-      if (!transcript.trim()) { finishText(rt('noSpeechInVideo')); return; }
+      const { text: transcript, segments, error: trError } = await transcribeVideo(video.blob, s);
+      if (!transcript.trim()) {
+        finishText(trError
+          ? rt('transcriptionUnavailable', { reason: trError.message })
+          : rt('noSpeechInVideo'));
+        return;
+      }
       if (intent.type === 'transcribe') { finishText(transcript); return; }
       if (intent.srtOnly) {
         bubble.remove();
@@ -1949,9 +2165,380 @@ async function handleVideoTool(intent, text, bubble, agent, ctx) {
 }
 
 
+
+/* Paperclip send routing (v0.7.1): audio -> Whisper transcript +
+   summary, archive -> contents list, code/text -> read, unknown ->
+   honest metadata + text-extract attempt, extra documents parsed. */
+async function collectAttachmentContext(entries, bubble) {
+  const s = loadSettings();
+  const parts = [];
+  for (const entry of entries) {
+    const f = entry.file;
+    try {
+      if (entry.kind !== 'audio' && f.size > 25 * 1024 * 1024) {
+        parts.push(`[File: ${f.name}, ${Attach.formatSize(f.size)}, type ${f.type || Attach.extOf(f.name)}] (too large to read here — metadata only)`);
+        continue;
+      }
+      if (entry.kind === 'audio') {
+        bubble.textContent = rt('transcribing');
+        const tr = await transcribeVideo(f, s);
+        parts.push(tr.error
+          ? `[Audio: ${f.name}, ${Math.round(tr.duration)}s]\n`
+            + rt('transcriptionUnavailable', { reason: tr.error.message })
+          : `[Audio: ${f.name}, ${Math.round(tr.duration)}s]\nTranscript:\n${tr.text || '(no speech detected)'}`);
+      } else if (entry.kind === 'archive') {
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        const zip = Attach.listZipEntries(bytes);
+        parts.push(zip
+          ? `[Archive: ${f.name}, ${zip.length} entries]\n` + zip.slice(0, 200)
+              .map((e) => `- ${e.name} (${Attach.formatSize(e.size)})`).join('\n')
+          : `[Archive: ${f.name}, ${Attach.formatSize(f.size)}] (contents listing only supported for ZIP)`);
+      } else if (entry.kind === 'document') {
+        if (entry.parsed) parts.push(`[Document: ${f.name}]\n${(entry.parsed.text || '').slice(0, 30000)}`);
+        else {
+          const bytes = new Uint8Array(await f.arrayBuffer());
+          parts.push(Attach.looksTextual(bytes)
+            ? `[Document: ${f.name}]\n${new TextDecoder().decode(bytes).slice(0, 30000)}`
+            : `[Document: ${f.name}, ${Attach.formatSize(f.size)}, type ${f.type || Attach.extOf(f.name)}] (binary format not extractable here)`);
+        }
+      } else { // code / unknown
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        if (Attach.looksTextual(bytes)) {
+          parts.push(`[File: ${f.name}]\n${new TextDecoder().decode(bytes).slice(0, 30000)}`);
+        } else {
+          parts.push(`[File: ${f.name}, ${Attach.formatSize(f.size)}, type ${f.type || 'unknown'}, extension .${Attach.extOf(f.name) || '?'}] (binary — metadata only, no text could be extracted)`);
+        }
+      }
+    } catch (err) {
+      parts.push(`[File: ${f.name}] could not be read: ${String(err && err.message || err).slice(0, 140)}`);
+    }
+  }
+  return parts.join('\n\n');
+}
+async function handleAttachments(entries, text, bubble, agent) {
+  const context = await collectAttachmentContext(entries, bubble);
+  const question = text || 'Summarize and explain the attached file(s): key points and anything important.';
+  try {
+    const result = await askBrain(agent,
+      question + '\n\n--- Attached file content ---\n' + context.slice(0, 60000),
+      null, [], () => {}, '', false, null, currentReplyLang);
+    bubble.remove();
+    const div = addMessage(result.text, 'assistant');
+    attachRegenerate(div);
+  } catch (_) {
+    bubble.remove();
+    const div = addMessage(context.slice(0, 6000), 'assistant');
+    attachRegenerate(div);
+  }
+}
+
+
+/* Terminal + Preview panel (v0.7.1) */
+let previewBlob = null; let previewFileName = 'preview';
+function showWorkPanel(tab) {
+  $('workPanel').classList.remove('hidden');
+  const term = tab !== 'preview';
+  $('terminalPane').classList.toggle('hidden', !term);
+  $('previewPane').classList.toggle('hidden', term);
+  $('tabTerminal').classList.toggle('active', term);
+  $('tabPreview').classList.toggle('active', !term);
+}
+let previewPdfState = null; // { name, blob, text, canvasShown }
+function pdfPluginAvailable() {
+  try {
+    const mime = navigator.mimeTypes && navigator.mimeTypes['application/pdf'];
+    return !!(mime && mime.enabledPlugin);
+  } catch (_) { return false; }
+}
+async function drawPdfCanvas(name, blob, text) {
+  const canvas = $('previewCanvas');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width; const H = canvas.height;
+  ctx.fillStyle = '#e8e8ee'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowBlur = 12;
+  ctx.fillRect(70, 14, W - 140, H - 28);
+  ctx.shadowBlur = 0;
+  let body = text || '';
+  if (!body) {
+    try {
+      const parsed = await Docs.parseFile({ name, arrayBuffer: await blob.arrayBuffer() });
+      body = parsed.text || '';
+    } catch (_) { body = ''; }
+  }
+  const lines = (body || (name + ' — ' + Attach.formatSize(blob.size)))
+    .split(/\n/).flatMap((line) => {
+      const out = [];
+      let rest = line;
+      while (rest.length > 72) { out.push(rest.slice(0, 72)); rest = rest.slice(72); }
+      out.push(rest); return out;
+    }).slice(0, 17);
+  const rtl = /[\u0600-\u06ff]/.test(body);
+  ctx.fillStyle = '#16161f';
+  ctx.font = '17px sans-serif';
+  ctx.direction = rtl ? 'rtl' : 'ltr';
+  ctx.textAlign = rtl ? 'right' : 'left';
+  lines.forEach((line, i) => {
+    ctx.fillText(line.slice(0, 80), rtl ? W - 100 : 100, 58 + i * 23);
+  });
+  canvas.dataset.rendered = lines.join(' ').slice(0, 120);
+  return body;
+}
+function showPdfCanvas(show) {
+  const frame = $('previewFrame'); const canvas = $('previewCanvas');
+  if (previewPdfState) previewPdfState.canvasShown = show;
+  canvas.classList.toggle('hidden', !show);
+  frame.classList.toggle('hidden', show);
+  if (show && previewPdfState) {
+    drawPdfCanvas(previewPdfState.name, previewPdfState.blob, previewPdfState.text);
+  }
+}
+function previewContent(name, blob, text) {
+  previewBlob = blob; previewFileName = name;
+  $('previewName').textContent = name;
+  const frame = $('previewFrame'); const pre = $('previewText');
+  const canvas = $('previewCanvas'); const toggle = $('previewPdfToggle');
+  const ext = Attach.extOf(name);
+  previewPdfState = null;
+  toggle.classList.add('hidden');
+  if (ext === 'html' || ext === 'htm') {
+    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.classList.remove('hidden'); pre.classList.add('hidden'); canvas.classList.add('hidden');
+    frame.removeAttribute('src'); frame.srcdoc = text || '';
+  } else if (ext === 'pdf') {
+    /* v0.7.2: plugins:true in main enables the Chromium PDF viewer,
+       but a blob-URL iframe still rendered blank grey in live
+       Electron testing, so the guaranteed canvas page (rendered
+       from the extracted text) shows FIRST; the page toggle
+       switches to the plugin viewer. Never a blank grey box. */
+    previewPdfState = { name, blob, text, canvasShown: false };
+    toggle.classList.remove('hidden');
+    pre.classList.add('hidden');
+    frame.removeAttribute('sandbox'); // Chromium PDF plugin needs it
+    frame.removeAttribute('srcdoc');
+    frame.src = URL.createObjectURL(blob);
+    showPdfCanvas(true); // canvas first; toggle -> plugin viewer
+  } else if (Attach.classify({ name, type: blob.type }) === 'image') {
+    frame.removeAttribute('sandbox');
+    frame.classList.remove('hidden'); pre.classList.add('hidden'); canvas.classList.add('hidden');
+    frame.removeAttribute('srcdoc'); frame.src = URL.createObjectURL(blob);
+  } else if (text != null) {
+    frame.classList.add('hidden'); canvas.classList.add('hidden'); pre.classList.remove('hidden');
+    pre.textContent = text;
+  } else {
+    frame.classList.add('hidden'); canvas.classList.add('hidden'); pre.classList.remove('hidden');
+    pre.textContent = name + ' — ' + Attach.formatSize(blob.size);
+  }
+  showWorkPanel('preview');
+}
+async function runTerminal() {
+  const lang = $('terminalLang').value;
+  const code = $('terminalInput').value.trim();
+  if (!code) return;
+  const out = $('terminalOutput');
+  out.textContent += '\n$ ' + code + '\n';
+  let result;
+  if (lang === 'shell') {
+    result = window.desktop && window.desktop.runShell
+      ? await window.desktop.runShell({ command: code })
+      : { ok: false, error: 'shell needs the desktop app + your approval' };
+  } else {
+    result = window.desktop && window.desktop.runCode
+      ? await window.desktop.runCode({ lang, code })
+      : { ok: false, error: 'sandbox needs the desktop app' };
+  }
+  out.textContent += (result.output || '') + (result.error ? '\n❌ ' + result.error : '')
+    + (result.ok && !result.output ? '✅' : '') + '\n';
+  out.scrollTop = out.scrollHeight;
+}
+if ($('terminalBtn')) {
+  $('terminalBtn').addEventListener('click', () => {
+    $('workPanel').classList.toggle('hidden');
+    if (!$('workPanel').classList.contains('hidden')) $('terminalInput').focus();
+  });
+  $('tabTerminal').addEventListener('click', () => showWorkPanel('terminal'));
+  $('tabPreview').addEventListener('click', () => showWorkPanel('preview'));
+  $('closeWorkPanel').addEventListener('click', () => $('workPanel').classList.add('hidden'));
+  $('terminalRun').addEventListener('click', runTerminal);
+  $('terminalInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') runTerminal(); });
+  $('previewDownload').addEventListener('click', () => {
+    if (previewBlob) downloadBlob(previewBlob, previewBlob.type, 'nemo-file', previewFileName);
+  });
+  $('previewPdfToggle').addEventListener('click', () => {
+    if (previewPdfState) showPdfCanvas(!previewPdfState.canvasShown);
+  });
+}
+/* Create file any extension: brain writes content, FileMaker builds
+   real bytes, preview + download chip. */
+async function handleCreateFile(intent, text, bubble, agent) {
+  let content = intent.topic && intent.topic.length > 120 ? intent.topic : '';
+  if (!content) {
+    try {
+      const r = await askBrain(agent,
+        'Create the full content for a .' + intent.ext + ' file. Topic/request: '
+        + (intent.topic || text) + '. Reply with ONLY the file content, no explanation'
+        + (intent.ext === 'html' ? ', a complete self-contained HTML page.' : '.'),
+        null, [], null, '', false, null, currentReplyLang);
+      content = Experts.extractCodeBlocks(r.text)[0]?.code || r.text.trim();
+    } catch (_) { content = intent.topic || text; }
+  }
+  let made = FileMaker.makeFile(intent.ext, content);
+  if (intent.ext === 'pdf' && /[\u0600-\u06ff]/.test(content)) {
+    /* Arabic PDF: render text to canvas (correct shaping) and embed
+       as image — raw Helvetica Tj would be mojibake. */
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1240; canvas.height = 1754;
+      const x = canvas.getContext('2d');
+      x.fillStyle = '#ffffff'; x.fillRect(0, 0, canvas.width, canvas.height);
+      x.fillStyle = '#111111'; x.font = '34px sans-serif'; x.direction = 'rtl';
+      x.textAlign = 'right';
+      content.split('\n').slice(0, 40).forEach((line, i) => {
+        x.fillText(line.slice(0, 90), canvas.width - 70, 110 + i * 52);
+      });
+      const jpeg = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.9));
+      const bytes = new Uint8Array(await jpeg.arrayBuffer());
+      made = { ext: 'pdf', mime: 'application/pdf',
+        bytes: FileMaker.makePdfImage(bytes, canvas.width, canvas.height) };
+    } catch (_) {}
+  }
+  const blob = new Blob([made.bytes], { type: made.mime });
+  const name = (intent.name ? intent.name + '.' : 'nemo-file.') + made.ext;
+  bubble.remove();
+  const div = addMessage('📎 ' + name + ' (' + Attach.formatSize(blob.size) + ')', 'assistant',
+    null, null, null, { type: 'file', blob, mime: made.mime, name });
+  attachRegenerate(div);
+  previewContent(name, blob, ['html','htm','txt','md','csv','json','js','py','pdf'].includes(made.ext) ? content : null);
+}
+
+
+/* Books (legal only) + drugs (trusted sources) handlers. */
+async function handleBookSearch(intent, bubble) {
+  /* v0.7.2: Gutenberg + OpenLibrary in PARALLEL, each bounded by
+     an ~8s AbortController timeout — a hung source can no longer
+     stall the chat, and the empty message is about books. */
+  const [gutenberg, openLibrary] = await Promise.allSettled([
+    Encyclopedia.fetchJson(Encyclopedia.gutenbergUrl(intent.query), { timeoutMs: 8000 }),
+    Encyclopedia.fetchJson(Encyclopedia.openLibraryUrl(intent.query), { timeoutMs: 8000 }),
+  ]);
+  const found = [];
+  if (gutenberg.status === 'fulfilled') found.push(...Encyclopedia.parseGutenberg(gutenberg.value));
+  if (openLibrary.status === 'fulfilled') found.push(...Encyclopedia.parseOpenLibrary(openLibrary.value));
+  bubble.remove();
+  if (!found.length) {
+    const div = addMessage(rt('bookNone', { query: intent.query }), 'assistant');
+    attachRegenerate(div); return;
+  }
+  const text = found.map((b) => '📚 ' + b.title
+    + (b.author ? ' — ' + b.author : '') + (b.year ? ' (' + b.year + ')' : '')
+    + '\n' + b.source + ': ' + b.url
+    + (b.download ? '\n⬇ ' + b.download : '')).join('\n\n');
+  const div = addMessage(text, 'assistant'); attachRegenerate(div);
+  const row = document.createElement('div'); row.className = 'sources';
+  for (const b of found.slice(0, 5)) {
+    const chip = document.createElement('button');
+    chip.type = 'button'; chip.className = 'source-chip';
+    chip.textContent = b.source;
+    chip.addEventListener('click', () => {
+      if (window.desktop && window.desktop.openExternal) window.desktop.openExternal(b.download || b.url);
+      else window.open(b.download || b.url, '_blank', 'noopener');
+    });
+    row.appendChild(chip);
+  }
+  div.after(row);
+}
+async function handleDrugInfo(intent, bubble, agent) {
+  let info = null;
+  try {
+    info = Encyclopedia.parseFda(await Encyclopedia.fetchJson(
+      Encyclopedia.fdaUrl(intent.drug), { timeoutMs: 8000 }));
+  } catch (_) { /* timeout/HTTP: fall through to the brain + disclaimer */ }
+  bubble.remove();
+  let text;
+  if (info && (info.active || info.generic)) {
+    text = '💊 ' + (info.brand || intent.drug)
+      + (info.generic ? '\n' + info.generic : '')
+      + (info.active ? '\n' + info.active : '')
+      + (info.purpose ? '\n' + info.purpose : '')
+      + (info.warnings ? '\n⚠️ ' + info.warnings : '')
+      + '\n\n' + Encyclopedia.MEDICAL_DISCLAIMER;
+  } else {
+    try {
+      const r = await askBrain(agent,
+        'What is the active ingredient of the drug "' + intent.drug
+        + '"? Answer from trusted medical knowledge (DailyMed/FDA/PubMed style), '
+        + 'information only, no dosage prescription.', null, [], null, '', false, null, currentReplyLang);
+      text = r.text.trim() + '\n\n' + Encyclopedia.MEDICAL_DISCLAIMER;
+    } catch (_) {
+      text = Encyclopedia.MEDICAL_DISCLAIMER;
+    }
+  }
+  const div = addMessage(text, 'assistant'); attachRegenerate(div);
+  const row = document.createElement('div'); row.className = 'sources';
+  for (const [label, url] of [['DailyMed', 'https://dailymed.nlm.nih.gov/dailymed/search.cfm?query=' + encodeURIComponent(intent.drug)],
+      ['FDA', 'https://www.fda.gov/drugs'], ['PubMed', 'https://pubmed.ncbi.nlm.nih.gov/?term=' + encodeURIComponent(intent.drug)]]) {
+    const chip = document.createElement('button');
+    chip.type = 'button'; chip.className = 'source-chip'; chip.textContent = label;
+    chip.addEventListener('click', () => {
+      if (window.desktop && window.desktop.openExternal) window.desktop.openExternal(url);
+      else window.open(url, '_blank', 'noopener');
+    });
+    row.appendChild(chip);
+  }
+  div.after(row);
+}
+
+
+/* Helper-agent manager (v0.7.1): registry of 50+ specialties,
+   spawns only the needed helpers (cap 5) in parallel with progress
+   chips, then synthesizes with sources. Never 200 running. */
+async function handleDeepResearch(text, bubble, agent) {
+  const helpers = Experts.planHelpers(text);
+  const row = document.createElement('div'); row.className = 'sources';
+  const chips = helpers.map((h) => {
+    const chip = document.createElement('span');
+    chip.className = 'source-chip'; chip.textContent = '⏳ ' + h.id;
+    row.appendChild(chip); return chip;
+  });
+  bubble.after(row);
+  const Search = window.NemoSearch;
+  let sources = [];
+  try {
+    sources = (window.desktop && window.desktop.searchSources)
+      ? await window.desktop.searchSources(text)
+      : await Search.searchSources(text, { fetchFn: (u, o) => fetch(u, o), timeoutMs: 7000 });
+  } catch (_) {}
+  const sourceContext = Search.buildSourceContext(sources);
+  const results = await Promise.all(helpers.map(async (h, i) => {
+    try {
+      const r = await askBrain(agent,
+        'You are the ' + h.id + ' helper agent. Task: ' + h.task
+        + '. Question: ' + text + '\nUse the sources, be concise, flag uncertainty.',
+        null, [], null, sourceContext, false, null, currentReplyLang);
+      chips[i].textContent = '✅ ' + h.id;
+      return '[' + h.id + '] ' + r.text.trim();
+    } catch (_) {
+      chips[i].textContent = '⚠️ ' + h.id;
+      return '[' + h.id + '] (unavailable)';
+    }
+  }));
+  let reply;
+  try {
+    const synth = await askBrain(agent,
+      'Synthesize one final answer from these helper reports, with citations to sources. Question: '
+      + text + '\n\n' + results.join('\n\n'),
+      null, [], null, sourceContext, false, null, currentReplyLang);
+    reply = synth.text.trim();
+  } catch (_) {
+    reply = results.join('\n\n');
+  }
+  await revealText(bubble, reply);
+  finalizeAssistant(bubble, reply, { sources, confidence: Search.confidenceFor(sources).level });
+}
+
 async function handleSend(userText, regenCtx = null) {
-  const text = (regenCtx ? regenCtx.text : userText).trim();
-  if ((!text && !attachedImage && !attachedVideo && !regenCtx) || sending) return;
+  let text = (regenCtx ? regenCtx.text : userText).trim();
+  if ((!text && !attachedFiles.length && !attachedImage && !attachedVideo && !regenCtx) || sending) return;
   /* Never send a provisional live draft mid-recording. */
   if (['requesting', 'recording', 'paused', 'stopping', 'transcribing'].includes(micState)) {
     renderMessage(rt('stopRecordingFirst'), 'system');
@@ -1962,6 +2549,7 @@ async function handleSend(userText, regenCtx = null) {
   const images = regenCtx ? (regenCtx.images || []) : attachedImages.slice();
   const videos = regenCtx ? (regenCtx.videos || []) : attachedVideos.slice();
   const audio = regenCtx ? (regenCtx.audio || null) : attachedAudio;
+  const fileEntries = regenCtx ? [] : attachedFiles.slice();
   if (!regenCtx) clearImage();
   lastSendCtx = { text, image, images, videos, audio, replyLang,
     webIndex: regenCtx ? (regenCtx.webIndex || 0) : 0,
@@ -1996,11 +2584,112 @@ async function handleSend(userText, regenCtx = null) {
 
   let sources = [];
   let meta = null;
-  const docForSend = attachedDoc; attachedDoc = null;
-  if (docForSend && !image && !videos.length) {
-    try { await handleDocument(docForSend, text, bubble, agent); }
+  const docEntry = fileEntries.find((e) => e.kind === 'document' && e.parsed);
+  const otherEntries = fileEntries.filter((e) => ['audio', 'archive', 'code', 'unknown'].includes(e.kind)
+    || (e.kind === 'document' && e !== docEntry));
+  if ((docEntry || otherEntries.length) && (image || videos.length)) {
+    /* Mixed paperclip (dog.png + report.pdf + voice.mp3...): extract
+       the non-media files and carry their content into the same
+       request — nothing silently dropped. */
+    const ctx = await collectAttachmentContext(
+      [...(docEntry ? [docEntry] : []), ...otherEntries], bubble);
+    const explicitTool = Experts.wantsExplicitTool(text);
+    if (!explicitTool) {
+      /* Combined answer: every attached file accounted for. */
+      const parts = [ctx];
+      for (const img of images.slice(0, 4)) {
+        let cap = null;
+        try {
+          const queue = await buildVisionQueue(loadSettings());
+          if (queue.length) {
+            const prepared = await prepareVisionImage(img);
+            const r = await askBrain(agent, 'Describe this image in detail.', prepared, [], null, '', false, queue);
+            cap = r.text.trim();
+          }
+        } catch (_) {}
+        if (!cap) cap = await localVisionCaption(img,
+          (pct) => { bubble.textContent = rt('visionDownloading', { pct }); });
+        parts.push(cap ? '[Image description] ' + cap : '[Image attached — could not be described]');
+      }
+      if (images.length > 4) parts.push('[' + (images.length - 4) + ' more images not described]');
+      if (videos.length > 2) parts.push('[' + (videos.length - 2) + ' more videos not described]');
+      for (const v of videos.slice(0, 2)) {
+        try {
+          const probe = await probeVideo(v.blob);
+          const grid = await framesGrid(v.blob, probe.duration);
+          const cap = await localVisionCaption(grid);
+          if (cap) parts.push('[Video frames caption] ' + cap);
+          const tr = await transcribeVideo(v.blob, loadSettings());
+          if (tr.text) parts.push('[Video transcript] ' + tr.text);
+          else if (tr.error) parts.push('[Video] '
+            + rt('transcriptionUnavailable', { reason: tr.error.message }));
+        } catch (_) {}
+      }
+      try {
+        const result = await askBrain(agent,
+          (text || 'Describe and summarize everything attached.')
+          + '\n\n--- Attached content ---\n' + parts.join('\n\n').slice(0, 60000),
+          null, [], () => {}, '', false, null, replyLang);
+        await revealText(bubble, result.text);
+        finalizeAssistant(bubble, result.text);
+      } catch (_) {
+        const reply = parts.join('\n\n').slice(0, 6000);
+        await revealText(bubble, reply);
+        finalizeAssistant(bubble, reply);
+      }
+      sending = false; syncChatControls();
+      return;
+    }
+    text = (text || 'Describe and summarize everything attached.')
+      + '\n\n--- Attached file content ---\n' + ctx.slice(0, 60000);
+  } else if ((docEntry || otherEntries.length) && !image && !videos.length) {
+    try {
+      if (docEntry && !otherEntries.length) await handleDocument(docEntry.parsed, text, bubble, agent);
+      else await handleAttachments([...(docEntry ? [docEntry] : []), ...otherEntries], text, bubble, agent);
+    } finally { sending = false; syncChatControls(); }
+    return;
+  }
+  if (!image && !videos.length
+      && Experts.wantsDeepResearch(text)) {
+    try { await handleDeepResearch(text, bubble, agent); }
     finally { sending = false; syncChatControls(); }
     return;
+  }
+  const simIntent = !image && !videos.length ? Simulations.parseSimIntent(text) : null;
+  if (simIntent) {
+    const sim = Simulations.buildSim(simIntent.type);
+    bubble.remove();
+    const blob = new Blob([sim.html], { type: 'text/html' });
+    const div = addMessage('🧪 ' + sim.name, 'assistant', null, null, null,
+      { type: 'file', blob, mime: 'text/html', name: sim.name });
+    attachRegenerate(div);
+    previewContent(sim.name, blob, sim.html);
+    sending = false; syncChatControls();
+    return;
+  }
+  const drugIntent = !image && !videos.length ? Encyclopedia.parseDrugIntent(text) : null;
+  if (drugIntent) {
+    try { await handleDrugInfo(drugIntent, bubble, agent); }
+    finally { sending = false; syncChatControls(); }
+    return;
+  }
+  const bookIntent = !image && !videos.length ? Encyclopedia.parseBookIntent(text) : null;
+  if (bookIntent) {
+    try { await handleBookSearch(bookIntent, bubble); }
+    finally { sending = false; syncChatControls(); }
+    return;
+  }
+  const createFileIntent = !image && !videos.length
+    ? FileMaker.parseCreateFileIntent(text) : null;
+  if (createFileIntent) {
+    try { await handleCreateFile(createFileIntent, text, bubble, agent); }
+    finally { sending = false; syncChatControls(); }
+    return;
+  }
+  const curr = Encyclopedia.detectCurriculum(text);
+  if (curr.country || curr.level) {
+    text += '\n[Curriculum context: country=' + (curr.country || '?')
+      + ', level=' + (curr.level || '?') + ']';
   }
   const reminderParsed = Reminders.parseReminder(text, new Date());
   if (reminderParsed && !image && !videos.length) {
@@ -2123,7 +2812,8 @@ async function handleSend(userText, regenCtx = null) {
        (v0.6.2, no toggle); needsSearch still skips greetings/code/
        device questions that need no verification. */
     const Search = window.NemoSearch;
-    if (!image && Search.needsSearch(text, agent.id)) {
+    if (!image && (Search.needsSearch(text, agent.id) || Experts.EXPERTS.some((e) => e.id === agent.id)
+        || Encyclopedia.DOMAINS.some((e) => e.id === agent.id))) {
       if (!navigator.onLine) {
         meta = { sources: [], confidence: 'unverified' };
       } else {
@@ -2144,10 +2834,12 @@ async function handleSend(userText, regenCtx = null) {
       const queue = selectBrains(s.brains, s.mode, navigator.onLine);
       const visionQueue = image ? await buildVisionQueue(s) : null;
       if (image && !visionQueue.length) {
-        /* No vision brain anywhere: say so + how to get one
-           (free Groq key or ollama pull moondream). Never send the
-           image to a text model and never pretend to see it. */
-        reply = rt('visionNoModel');
+        /* Guaranteed local floor: on-device caption, then answer
+           from the caption only. Never «no vision» after setup. */
+        reply = await localCaptionReply(image, text, agent,
+          (pct) => { bubble.textContent = rt('visionDownloading', { pct }); })
+          || rt('visionNoModel');
+        pendingProviderDetail = lastVisionDiag;
       } else if (!queue.length && !image) {
         reply = (s.brains.length && !navigator.onLine)
           ? rt('offlineNoLocal')
@@ -2165,10 +2857,12 @@ async function handleSend(userText, regenCtx = null) {
         } catch (err) {
           if (!image) throw err;
           const failed = (err.attempts || []).find((a) => !a.ok);
-          reply = rt('visionFailed', {
-            name: failed ? failed.name : 'Vision',
-            reason: attemptReasonText(failed),
-          });
+          reply = await localCaptionReply(image, text, agent,
+            (pct) => { bubble.textContent = rt('visionDownloading', { pct }); })
+            || rt('visionFailed', {
+              name: failed ? failed.name : 'Vision',
+              reason: attemptReasonText(failed),
+            });
           /* v0.4.10: surface the provider's actual (sanitized)
              error so a failure is diagnosable, never generic. */
           const detail = [...(err.attempts || [])].reverse()
@@ -2287,49 +2981,101 @@ $('composer').addEventListener('submit', (e) => {
 function clearImage() {
   attachedImage = null; attachedImages = [];
   attachedVideo = null; attachedVideos = []; attachedAudio = null;
+  attachedDoc = null; attachedFiles = []; attachedGeneric = [];
   $('imagePreview').classList.add('hidden');
   const pv = $('previewVideo');
   if (pv) { pv.pause(); pv.removeAttribute('src'); pv.classList.add('hidden'); }
   $('previewImg').classList.remove('hidden');
   $('imageInput').value = '';
+  renderAttachChips();
 }
-function attachMediaFiles(files) {
-  const list = Array.from(files || []);
-  const docFile = list.find((f) => /\.(pdf|docx|xlsx|csv|txt|md)$/i.test(f.name || ''));
-  if (docFile) {
-    renderMessage(t('docReading'), 'system');
-    docFile.arrayBuffer().then((buf) => Docs.parseFile({ name: docFile.name, arrayBuffer: buf }))
-      .then((parsed) => {
-        attachedDoc = parsed;
-        renderMessage(t('docAttached', { name: parsed.name || docFile.name, chars: parsed.chars || (parsed.text || '').length }), 'system');
-        inputEl.focus();
-      })
-      .catch((err) => renderMessage(t('docFailed', { reason: String((err && err.message) || err).slice(0, 140) }), 'system'));
-    return;
+function renderAttachChips() {
+  const box = $('attachChips');
+  if (!box) return;
+  box.innerHTML = '';
+  box.classList.toggle('hidden', !attachedFiles.length);
+  for (const entry of attachedFiles) {
+    const chip = document.createElement('span');
+    chip.className = 'attach-chip';
+    if (entry.kind === 'image' && entry.dataUrl) {
+      const im = document.createElement('img'); im.src = entry.dataUrl; im.alt = '';
+      chip.appendChild(im);
+    } else {
+      const ic = document.createElement('span'); ic.textContent = Attach.iconFor(entry.kind);
+      chip.appendChild(ic);
+    }
+    const nm = document.createElement('span'); nm.className = 'chip-name';
+    nm.textContent = entry.file.name || entry.kind; nm.title = nm.textContent;
+    const sz = document.createElement('span'); sz.className = 'chip-size';
+    sz.textContent = Attach.formatSize(entry.file.size);
+    const rm = document.createElement('button');
+    rm.type = 'button'; rm.className = 'chip-remove'; rm.textContent = '×';
+    rm.setAttribute('aria-label', '×');
+    rm.addEventListener('click', () => {
+      attachedFiles = attachedFiles.filter((e) => e.id !== entry.id);
+      syncAttachments(); renderAttachChips();
+    });
+    chip.append(nm, sz, rm);
+    box.appendChild(chip);
   }
-  const vids = list.filter((f) => Video.validateVideoFile(f).ok);
-  const aud = list.find((f) => Video.isAudioMime(f.type));
-  const imgs = list.filter((f) => Images.validateImageFile(f).ok);
-  if (aud) attachedAudio = { blob: aud, name: aud.name };
-  if (vids.length) {
-    attachedVideos = vids.slice(0, 9).map((f) => ({ blob: f, name: f.name }));
-    attachedVideo = attachedVideos[0];
-    const pv = $('previewVideo');
-    pv.src = URL.createObjectURL(attachedVideo.blob);
-    pv.classList.remove('hidden');
-    $('previewImg').classList.add('hidden');
+}
+function syncAttachments() {
+  const imgs = attachedFiles.filter((e) => e.kind === 'image' && e.dataUrl);
+  attachedImages = imgs.map((e) => e.dataUrl);
+  attachedImage = attachedImages[0] || null;
+  const vids = attachedFiles.filter((e) => e.kind === 'video');
+  attachedVideos = vids.map((e) => ({ blob: e.file, name: e.file.name }));
+  attachedVideo = attachedVideos[0] || null;
+  const aud = attachedFiles.find((e) => e.kind === 'audio');
+  attachedAudio = aud ? { blob: aud.file, name: aud.file.name } : null;
+  const doc = attachedFiles.find((e) => e.kind === 'document' && e.parsed);
+  attachedDoc = doc ? doc.parsed : null;
+  attachedGeneric = attachedFiles.filter((e) => ['archive', 'code', 'unknown'].includes(e.kind));
+  const pv = $('previewVideo');
+  if (attachedVideo && !attachedImage) {
+    /* Chips show the video; no black preview box for unplayable files. */
+    pv.classList.add('hidden'); $('imagePreview').classList.add('hidden');
+  } else if (attachedImage) {
+    $('previewImg').src = attachedImage;
+    $('previewImg').classList.remove('hidden'); pv.classList.add('hidden');
     $('imagePreview').classList.remove('hidden');
-    inputEl.focus();
-    return;
+  } else {
+    $('imagePreview').classList.add('hidden');
   }
-  if (list.length && !imgs.length && !aud) {
-    const bad = list[0];
-    renderMessage(Video.isVideoMime(bad.type) || /\.(mp4|webm|mov|mkv)$/i.test(bad.name || '')
-      ? t('videoErrorTooLarge') : t('videoErrorNotVideo'), 'system');
-    return;
+}
+/* Paperclip (v0.7.1): ANY file type, multi-file, chips with remove.
+   Routing happens at send: image vision / video frames+audio /
+   audio Whisper / document extract / archive list / code read /
+   unknown metadata + text attempt. */
+async function attachMediaFiles(files) {
+  const all = Array.from(files || []);
+  const room = Math.max(0, 10 - attachedFiles.length);
+  if (all.length > room) renderMessage(t('docFailed', { reason: 'max 10 files' }), 'system');
+  const list = all.slice(0, room);
+  for (const file of list) {
+    const entry = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+      file, kind: Attach.classify(file), dataUrl: null, parsed: null };
+    const cap = entry.kind === 'image' ? 10 * 1024 * 1024
+      : entry.kind === 'video' ? 200 * 1024 * 1024 : 25 * 1024 * 1024;
+    if (file.size > cap) {
+      renderMessage(t('docFailed', { reason: file.name + ' > ' + Attach.formatSize(cap) }), 'system');
+      continue;
+    }
+    attachedFiles.push(entry);
+    renderAttachChips();
+    try {
+      if (entry.kind === 'image') {
+        entry.dataUrl = await blobToDataUrl(file);
+      } else if (entry.kind === 'document'
+          && /\.(pdf|docx|xlsx|csv|tsv|txt|md)$/i.test(file.name || '')) {
+        entry.parsed = await Docs.parseFile({ name: file.name, arrayBuffer: await file.arrayBuffer() });
+      }
+    } catch (err) {
+      renderMessage(t('docFailed', { reason: String((err && err.message) || err).slice(0, 140) }), 'system');
+    }
+    syncAttachments(); renderAttachChips();
   }
-  if (imgs.length) attachFirstImage(imgs);
-  else if (aud) { $('imagePreview').classList.remove('hidden'); inputEl.focus(); }
+  if (list.length) inputEl.focus();
 }
 function imageErrorText(verdict) {
   if (verdict.code === 'not-image') return t('imageErrorNotImage');
@@ -2398,8 +3144,7 @@ document.addEventListener('paste', (e) => {
   const inEditable = tgt && tgt.closest && tgt.closest(window.NemoClipboard.EDITABLE_SELECTOR);
   if (inEditable && inEditable !== inputEl) return;
   const items = Array.from((e.clipboardData && e.clipboardData.items) || []);
-  const mediaItem = items.find((item) => item.kind === 'file'
-    && (Images.isImageMime(item.type) || Video.isVideoMime(item.type)));
+  const mediaItem = items.find((item) => item.kind === 'file');
   if (!mediaItem) return;
   e.preventDefault();
   attachMediaFiles([mediaItem.getAsFile()]);
@@ -3120,6 +3865,36 @@ if (window.desktop && window.desktop.onLocalWhisperProgress) {
     }
   });
 }
+
+
+/* Vision status test (v0.7.1): exact reason, never a bare «no vision».
+   Shows cloud/moondream queue + guaranteed local floor state. */
+if ($('visionTestBtn')) $('visionTestBtn').addEventListener('click', async () => {
+  const out = $('visionStatus');
+  const btn = $('visionTestBtn'); btn.disabled = true;
+  out.textContent = t('visionTesting');
+  try {
+    const s = loadSettings();
+    const queue = await buildVisionQueue(s);
+    const ollamaLine = (lastVisionDiag.split('\n')[0] || '');
+    let localLine = 'local floor: browser preview';
+    if (window.desktop && window.desktop.captionLocalVision) {
+      const blob = await (await fetch('assets/nemo.jpg')).blob();
+      const dataUrl = await blobToDataUrl(blob);
+      const caption = await localVisionCaption(dataUrl, (pct) => {
+        out.textContent = t('visionDownloading', { pct });
+      });
+      localLine = caption ? 'local floor ✓ caption: ' + caption
+        : 'local floor ✗ ' + lastVisionDiag.split('\n').slice(-1)[0];
+    }
+    out.textContent = '👁 ' + localLine
+      + ' | configured (not pinged): ' + (queue.length
+        ? queue.map((b) => b.name).join(', ') : 'local floor only')
+      + ' | ' + ollamaLine;
+  } catch (err) {
+    out.textContent = '👁 Vision: ' + String(err && err.message || err);
+  } finally { btn.disabled = false; }
+});
 
 /* Settings: multi-brain list */
 let draftBrains = [];

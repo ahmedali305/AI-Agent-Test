@@ -1,0 +1,13 @@
+'use strict';
+const assert = require('assert');
+const S = require('../src/simulations.js');
+let n = 0; const ok = (c, m) => { assert.ok(c, m); n += 1; };
+ok(S.parseSimIntent('اعمل محاكاة اردوينو توصيل led').type === 'arduino', 'arduino intent');
+ok(S.parseSimIntent('محاكاة دائرة كهربية').type === 'circuit', 'circuit intent');
+ok(S.parseSimIntent('مخطط شقة floor plan').type === 'floorplan', 'floorplan intent');
+ok(S.parseSimIntent('محاكاة رسم بياني دالة').type === 'graph', 'graph intent');
+ok(/ARDUINO UNO/.test(S.arduinoSim()) && /220/.test(S.arduinoSim()), 'arduino wiring');
+ok(/Ohm/.test(S.circuitSim()), 'circuit ohm');
+ok(/Living/.test(S.floorPlanSim()), 'floor plan rooms');
+ok(/sin/.test(S.graphSim()), 'graph sine');
+console.log(`simulations: ${n} checks passed`);

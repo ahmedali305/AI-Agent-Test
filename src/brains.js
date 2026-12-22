@@ -268,23 +268,32 @@
       return pickOllamaVisionModel(await res.json());
     } catch (_) { return null; }
   }
-  async function probeOllamaVision(brain, fetchFn) {
+  async function probeOllamaVision(brain, fetchFn, timeoutMs = 2500) {
     const base = (brain && brain.baseUrl) || 'http://localhost:11434/v1';
     const url = ollamaTagsUrl(base);
-    if (!url || !fetchFn) return { model: null, baseUrl: base, detail: 'no Ollama URL' };
+    if (!url || !fetchFn) return { model: null, code: 'no-url', baseUrl: base, detail: 'no Ollama URL' };
+    let timer = null;
     try {
-      const res = await fetchFn(url, { method: 'GET' });
-      if (!res.ok) return { model: null, baseUrl: base, detail: `Ollama /api/tags HTTP ${res.status}` };
+      const opts = { method: 'GET' };
+      if (typeof AbortController !== 'undefined' && timeoutMs > 0) {
+        const ctl = new AbortController(); opts.signal = ctl.signal;
+        timer = setTimeout(() => ctl.abort(), timeoutMs);
+      }
+      const res = await fetchFn(url, opts);
+      if (!res.ok) return { model: null, code: 'http', status: res.status, baseUrl: base, detail: `Ollama /api/tags HTTP ${res.status} at ${url}` };
       const json = await res.json();
       const names = ((json && json.models) || []).map((m) => m.name || m.model).filter(Boolean);
       const model = pickOllamaVisionModel(json);
-      return { model, baseUrl: base,
-        detail: model ? `Ollama vision model: ${model}`
-          : `Ollama models: ${names.join(', ') || '(none)'} — no vision model` };
+      return { model, code: model ? 'ok' : 'no-model', models: names, baseUrl: base,
+        detail: model ? `Ollama vision model: ${model} (${url})`
+          : `Ollama reachable at ${url}, models: ${names.join(', ') || '(none)'} — no vision model (moondream missing)` };
     } catch (err) {
-      return { model: null, baseUrl: base,
-        detail: `Ollama unreachable at ${url}: ${String(err && err.message || err)}` };
-    }
+      const msg = String(err && err.message || err);
+      const timeout = /abort|timeout/i.test(msg) || (err && err.name === 'AbortError');
+      return { model: null, code: timeout ? 'timeout' : 'unreachable', baseUrl: base,
+        detail: timeout ? `Ollama timeout after ${timeoutMs}ms at ${url} — is Ollama running?`
+          : `Ollama unreachable at ${url}: ${msg} — is Ollama running?` };
+    } finally { if (timer) clearTimeout(timer); }
   }
   /* Dynamic model check (v0.5.1): ask OpenRouter's /models for a
      currently-listed FREE vision model instead of trusting a

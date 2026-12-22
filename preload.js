@@ -17,6 +17,15 @@ contextBridge.exposeInMainWorld('desktop', {
   transcribeLocal: (payload) => ipcRenderer.invoke('transcribe-local', payload),
   warmLocalWhisper: (payload) => ipcRenderer.invoke('warm-local-whisper', payload),
   saveImage: (payload) => ipcRenderer.invoke('save-image', payload),
+  captionLocalVision: (payload) => ipcRenderer.invoke('local-vision-caption', payload),
+  localVisionStatus: () => ipcRenderer.invoke('local-vision-status'),
+  runCode: (payload) => ipcRenderer.invoke('run-code', payload),
+  runShell: (payload) => ipcRenderer.invoke('run-shell', payload),
+  onLocalVisionProgress: (callback) => {
+    const listener = (_event, progress) => callback(progress);
+    ipcRenderer.on('local-vision-progress', listener);
+    return () => ipcRenderer.removeListener('local-vision-progress', listener);
+  },
   onLocalWhisperProgress: (callback) => {
     const listener = (_event, progress) => callback(progress);
     ipcRenderer.on('local-whisper-progress', listener);

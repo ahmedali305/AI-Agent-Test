@@ -4,6 +4,25 @@
 
 وراه نظام Multi-Agent: مدير (Orchestrator) بينشئ Agent متخصص لكل مهمة (جهاز، كود، دراسة، بحث...)، فالعدد مش ثابت.
 
+## v0.7.2 — Retest blockers fixed
+
+PDF preview no longer renders blank grey: the Chromium PDF plugin is
+enabled (`plugins: true`), and a canvas page rendered from the extracted
+text shows first (📄 toggle in the Preview bar switches to the plugin
+viewer), so the preview is never a blank grey box. Duplicate agent ids removed — math/law/accounting/engineering
+now exist once, with the encyclopedia personas. Book (Gutenberg +
+OpenLibrary, in parallel) and drug (FDA) lookups have ~8s
+AbortController timeouts, the empty-book message is about books (not
+images), «ابحث واكتب ملخص» is a summarize chat (not a book lookup),
+and «دواء للصداع» is no longer parsed as a drug name. Arabic ة/ه
+normalization routes «المادة الفعالة» to the Medicine agent, and a
+detected school level (or country + curriculum wording) routes to the
+Curriculum tutor ahead of the subject expert. Audio/video attachments
+say "transcription unavailable + reason" when the Whisper model is
+missing/fails instead of claiming no speech. Vision worker errors now
+include the cause code and failing URL. Update: copy files +
+`npm.cmd start`, no install.
+
 ## v0.7.0 — Veo status, voice reply, documents, reminders
 Gemini Veo real-motion video with clear status (starting/generating/downloading) and honest fallback reason (no key/quota/permission) before the animated fallback; key only from Settings. Voice reply: 🔊 under every reply + optional auto-speak toggle, voice/speed settings, follows reply language, local speechSynthesis (cloud TTS module support). Documents: attach PDF/DOCX/XLSX/CSV/TXT, parsed offline with bundled zero-dependency parsers, summarize/Q&A in input language, download summary .md. Reminders: natural language any language («فكرني بكرة 9 اشرب ميه»), list/done/delete in Settings>Data, OS + in-app notification, .ics calendar export. Installer intentionally postponed to the end. Update: copy files + `npm.cmd start`, no install.
 
@@ -182,3 +201,28 @@ MIT
 
 ## v0.4.10
 - Vision hotfix: minimal non-streamed Groq vision payload (system + single user text/image), image always re-encoded JPEG <=1568px/<=~3MB, scout 400 retries once on maverick, provider error detail shown sanitized.
+
+
+## Expert agents (v0.7.1)
+
+Auto-routed specialists: Machine Learning, NLP, Cybersecurity
+(defensive/ethical only), Frontend, Backend, Python, JavaScript,
+plus the general Code Agent for every programming language.
+Expert answers are version-aware and source-searched online.
+JS/Python code in replies can be run with the ▶ Run button in a
+sandbox (JS: no fs/network; Python: isolated, timeout) with one
+auto-fix loop on error.
+
+**Honest limit:** no AI system guarantees 90-100% accuracy.
+Nemo pushes accuracy up with sources, verification, and actually
+running code — always review critical output yourself.
+
+
+## Scientific encyclopedia (v0.7.1)
+
+Domain experts: physics, math/statistics, engineering/architecture,
+medicine, law, accounting, curricula (Egypt and abroad, 1st primary
+to Thanaweya), and books. Books come only from legal sources
+(Project Gutenberg, OpenLibrary) — no pirated copies. Drug active
+ingredients come from trusted sources (FDA/DailyMed/PubMed) as
+information only with a disclaimer, never diagnosis or prescription.

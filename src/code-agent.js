@@ -62,9 +62,18 @@
      may still be followed by a version digit (C++17, C#12).
      Arabic keywords keep substring matching (morphology: الكود،
      برمجتي…), where \b does not apply. Shared by routeAgent. */
+  /* Arabic spelling normalization (v0.7.2): ة/ه, إأآ/ا, ى/ي, ئ/ي,
+     ؤ/و, diacritics — «المادة الفعالة» must match «الماده الفعاله»,
+     «محاسبة» must match «محاسبه», «ثانوية» must match «ثانويه». */
+  function normalizeArabic(text) {
+    return String(text || '')
+      .replace(/[\u064b-\u0652\u0670\u0640]/g, '')
+      .replace(/[إأآ]/g, 'ا').replace(/ة/g, 'ه')
+      .replace(/ى/g, 'ي').replace(/ئ/g, 'ي').replace(/ؤ/g, 'و');
+  }
   function matchesKeyword(text, keyword) {
-    const t = String(text || '');
-    const k = String(keyword || '');
+    const t = normalizeArabic(text);
+    const k = normalizeArabic(keyword);
     if (!k) return false;
     if (!/[A-Za-zÀ-ÖØ-öø-ÿ]/.test(k)) return t.toLowerCase().includes(k.toLowerCase());
     const body = escapeRegExp(k).replace(/\s+/g, '\\s+');
@@ -78,5 +87,5 @@
     return looksLikeCode(text) || CODE_KEYWORDS.some((k) => matchesKeyword(text, k));
   }
 
-  return { PERSONA, CODE_KEYWORDS, looksLikeCode, isCodeRequest, matchesKeyword };
+  return { PERSONA, CODE_KEYWORDS, looksLikeCode, isCodeRequest, matchesKeyword, normalizeArabic };
 });

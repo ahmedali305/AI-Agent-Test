@@ -1,0 +1,44 @@
+'use strict';
+const assert = require('assert');
+const A = require('../src/attachments.js');
+let n = 0; const ok = (c, m) => { assert.ok(c, m); n += 1; };
+ok(A.classify({ name: 'a.png', type: '' }) === 'image', 'png image');
+ok(A.classify({ name: 'a.heic', type: '' }) === 'image', 'heic image');
+ok(A.classify({ name: 'a.mp4', type: '' }) === 'video', 'mp4 video');
+ok(A.classify({ name: 'a.mkv', type: '' }) === 'video', 'mkv video');
+ok(A.classify({ name: 'a.mp3', type: '' }) === 'audio', 'mp3 audio');
+ok(A.classify({ name: 'a.flac', type: '' }) === 'audio', 'flac audio');
+ok(A.classify({ name: 'a.pdf', type: '' }) === 'document', 'pdf doc');
+ok(A.classify({ name: 'a.docx', type: '' }) === 'document', 'docx doc');
+ok(A.classify({ name: 'a.zip', type: '' }) === 'archive', 'zip archive');
+ok(A.classify({ name: 'a.rar', type: '' }) === 'archive', 'rar archive');
+ok(A.classify({ name: 'main.py', type: '' }) === 'code', 'py code');
+ok(A.classify({ name: 'a.xyz', type: 'application/octet-stream' }) === 'unknown', 'unknown');
+ok(A.iconFor('audio') === '🎵' && A.formatSize(2048) === '2.0 KB', 'icon+size');
+ok(A.looksTextual(new TextEncoder().encode('hello world\ncode')) === true, 'textual');
+ok(A.looksTextual(new Uint8Array([0, 1, 2, 3])) === false, 'binary');
+/* Minimal ZIP with one stored entry, central directory only listing */
+function makeZip(name, content) {
+  const enc = new TextEncoder();
+  const nameB = enc.encode(name); const data = enc.encode(content);
+  const local = new Uint8Array(30 + nameB.length + data.length);
+  const lv = new DataView(local.buffer);
+  lv.setUint32(0, 0x04034b50, true); lv.setUint32(18, data.length, true);
+  lv.setUint32(22, data.length, true); lv.setUint16(26, nameB.length, true);
+  local.set(nameB, 30); local.set(data, 30 + nameB.length);
+  const central = new Uint8Array(46 + nameB.length);
+  const cv = new DataView(central.buffer);
+  cv.setUint32(0, 0x02014b50, true); cv.setUint32(20, data.length, true);
+  cv.setUint32(24, data.length, true); cv.setUint16(28, nameB.length, true);
+  central.set(nameB, 46);
+  const eocd = new Uint8Array(22); const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, 1, true); ev.setUint16(10, 1, true);
+  ev.setUint32(12, central.length, true); ev.setUint32(16, local.length, true);
+  const out = new Uint8Array(local.length + central.length + 22);
+  out.set(local); out.set(central, local.length); out.set(eocd, local.length + central.length);
+  return out;
+}
+const entries = A.listZipEntries(makeZip('hello.txt', 'hi there'));
+ok(entries && entries.length === 1 && entries[0].name === 'hello.txt' && entries[0].size === 8, 'zip listing');
+ok(A.listZipEntries(new Uint8Array([1, 2, 3])) === null, 'non-zip null');
+console.log(`attachments: ${n} checks passed`);
