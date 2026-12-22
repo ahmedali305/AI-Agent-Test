@@ -31,6 +31,17 @@
     return usable; // user order; typically cloud first, local last
   }
 
+  /* Sampling temperature (v0.4.7 anti-garble): provider defaults
+     (~0.7-1.0) make small local models garble Arabic and invent
+     fragments. Low temperature keeps replies clean and factual.
+     Ollama's OpenAI-compatible /v1/chat/completions accepts a
+     top-level `temperature` field (documented supported field),
+     as do Groq/Gemini/OpenRouter/OpenAI. */
+  function temperatureFor(agentId, corrective) {
+    if (corrective) return 0.2;
+    return agentId === 'code' ? 0.2 : 0.3;
+  }
+
   function isRetryableStatus(status) {
     return status === 429 || status === 401 || status === 403 || status >= 500;
   }
@@ -129,5 +140,5 @@
     throw e;
   }
 
-  return { PRESETS, isUsable, selectBrains, isRetryableStatus, askWithFallback };
+  return { PRESETS, isUsable, selectBrains, temperatureFor, isRetryableStatus, askWithFallback };
 });

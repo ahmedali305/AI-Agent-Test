@@ -50,6 +50,36 @@
         <button type="button" id="addBrainBtn" class="secondary-btn">+ ضيف عقل</button>
       </div>
       <p class="hint">المفاتيح بتتحفظ على جهازك بس. العقل المحلي محتاج Ollama مثبت وشغال، ونموذج زي <bdi>qwen2.5:3b</bdi> (الأفضل للعربي) أو <bdi>llama3.2:3b</bdi>.</p>
+      <label>لغة المايك
+        <select id="micLanguage" aria-label="لغة المايك">
+          <option value="auto">تلقائي — يكتشف اللغة</option>
+          <option value="ar">عربي</option>
+          <option value="en">English</option>
+          <option value="fr">Français</option>
+          <option value="es">Español</option>
+          <option value="de">Deutsch</option>
+        </select>
+      </label>
+      <label>محرك المايك
+        <select id="micEngine" aria-label="محرك المايك">
+          <option value="auto">تلقائي (سحابي لو فيه مفتاح، وإلا محلي)</option>
+          <option value="local">محلي على جهازي — من غير مفتاح، Offline</option>
+          <option value="cloud">سحابي — Groq/OpenAI Whisper</option>
+        </select>
+      </label>
+      <label>جودة المايك المحلي
+        <select id="micQuality" aria-label="جودة المايك المحلي">
+          <option value="high">دقة عالية — الأفضل للعربي واللهجات (تنزيل مرة واحدة ~1.1GB، أبطأ شوية)</option>
+          <option value="fast">سريع — أخف على الجهاز (تنزيل مرة واحدة ~250MB، دقة أقل)</option>
+        </select>
+      </label>
+      <label>عند فتح التطبيق
+        <select id="openBehavior" aria-label="عند فتح التطبيق">
+          <option value="new">محادثة جديدة</option>
+          <option value="last">آخر محادثة</option>
+        </select>
+      </label>
+      <p class="hint">المايك بيفهم حوالي 100 لغة تلقائيًا بـ<bdi>Whisper</bdi> — اتكلم بأي لغة وهو يكتشفها، ولو بتتكلم عربي بمصطلحات إنجليزي اختار «عربي» عشان تتكتب زي ما نطقتها. المحرك المحلي بيشتغل على جهازك من غير أي مفتاح (بينزّل نموذج السمع مرة واحدة أول مرة حسب الجودة المختارة، وبعدها <bdi>Offline</bdi>)، والسحابي بيستخدم نفس مفتاح <bdi>Groq</bdi> المجاني بتاع العقل وأدق خصوصًا في اللغات النادرة. الدقة بتختلف حسب اللغة واللهجة.</p>
       <button id="saveSettings" class="primary-btn">حفظ الإعدادات</button>
 
       <div class="library">
@@ -86,11 +116,16 @@
       </button>
     </section>
 
-    <section id="chatsPanel" class="chats-panel hidden" aria-label="قائمة المحادثات المحفوظة">
-      <div id="chatsList" class="chats-list"></div>
-      <p class="hint chats-hint">المحادثات بتتحفظ على جهازك بس وبترجع بعد ما تقفل وتفتح.</p>
-    </section>
+    <div class="panel-body">
+    <aside id="chatsPanel" class="chats-drawer" aria-label="قائمة المحادثات المحفوظة" aria-hidden="true" inert>
+      <div class="chats-drawer-inner">
+        <p class="chats-drawer-title">المحادثات المحفوظة</p>
+        <div id="chatsList" class="chats-list"></div>
+        <p class="hint chats-hint">المحادثات بتتحفظ على جهازك بس. دوس على محادثة عشان تفتحها.</p>
+      </div>
+    </aside>
 
+    <div class="chat-column">
     <section class="agents-bar" aria-label="الـAgents">
       <span class="agents-label">Agents</span>
       <div id="agentChips" class="agent-chips">
@@ -110,8 +145,14 @@
       <button id="removeImage" aria-label="شيل الصورة">×</button>
     </div>
 
+    <div id="micStatus" class="mic-status hidden" role="status" aria-live="polite">
+      <span class="mic-dot" aria-hidden="true"></span>
+      <span id="micStatusText" class="mic-status-text"></span>
+      <span id="micTimer" class="mic-timer" dir="ltr"></span>
+    </div>
+
     <form id="composer" class="composer">
-      <button type="button" id="micBtn" class="round-btn" title="اتكلم بالمايك" aria-label="اتكلم بالمايك"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></button>
+      <button type="button" id="micBtn" class="round-btn" title="اتكلم بالمايك" aria-label="اتكلم بالمايك" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></button>
       <label class="round-btn" title="ارفع صورة" aria-label="ارفع صورة" tabindex="0" id="imageLabel">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></svg>
         <input id="imageInput" type="file" accept="image/*" hidden />
@@ -119,6 +160,8 @@
       <textarea id="input" rows="1" placeholder="اسألني أي حاجة، بأي لغة..."></textarea>
       <button type="submit" id="sendBtn" class="send-btn" aria-label="ابعت">↑</button>
     </form>
+    </div>
+    </div>
   </main>
 
   <script src="brains.js"></script>
@@ -126,6 +169,8 @@
   <script src="search.js"></script>
   <script src="library.js"></script>
   <script src="code-agent.js"></script>
+  <script src="identity.js"></script>
+  <script src="voice.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

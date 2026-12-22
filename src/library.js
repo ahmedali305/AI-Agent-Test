@@ -104,6 +104,13 @@
       settings: {
         mode: (settings && settings.mode) || 'auto',
         searchEnabled: !settings || settings.searchEnabled !== false,
+        micLanguage: settings && /^[a-z]{2,3}$/.test(settings.micLanguage || '')
+          ? settings.micLanguage : 'auto',
+        micEngine: ['auto', 'local', 'cloud'].includes(settings && settings.micEngine)
+          ? settings.micEngine : 'auto',
+        micQuality: ['high', 'fast'].includes(settings && settings.micQuality)
+          ? settings.micQuality : 'high',
+        openBehavior: settings && settings.openBehavior === 'last' ? 'last' : 'new',
         brains: ((settings && settings.brains) || []).map((b) => ({
           name: b.name || '', kind: b.kind || 'cloud',
           baseUrl: b.baseUrl || '', model: b.model || '',

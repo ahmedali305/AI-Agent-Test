@@ -146,6 +146,29 @@
     }
   }
 
+  /* What the app opens on (v0.4.6, Ahmed's request): 'new' (default)
+     starts a fresh empty draft on every launch — old chats stay saved
+     in the list; 'last' restores the last active conversation (the
+     pre-v0.4.6 behavior). Anything unknown normalizes to 'new'. */
+  function normalizeOpenBehavior(value) {
+    return value === 'last' ? 'last' : 'new';
+  }
+
+  /* Pick the chat active at launch. 'new' returns a fresh draft that
+     is NOT added to state.chats (it joins the saved list only when
+     its first message is persisted) and leaves state.activeId
+     untouched, so switching the setting back to 'last' still finds
+     the previous conversation. 'last' returns the saved active chat,
+     else the most recently updated saved chat, else a fresh draft. */
+  function pickInitialChat(state, behavior, now = Date.now()) {
+    const saved = ((state && state.chats) || []).filter((c) => c.messages.length > 0);
+    if (normalizeOpenBehavior(behavior) === 'last' && saved.length) {
+      return saved.find((c) => c.id === state.activeId)
+        || [...saved].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    }
+    return createChat(now);
+  }
+
   function deleteChat(state, id) {
     const before = state.chats.length;
     state.chats = state.chats.filter((c) => c.id !== id);
@@ -165,5 +188,6 @@
     STORAGE_KEY, MAX_CHATS, MAX_MESSAGES, TITLE_MAX,
     createChat, titleFromText, addMessage, noteAgent,
     pruneChats, loadState, saveState, deleteChat, historyFor,
+    normalizeOpenBehavior, pickInitialChat,
   };
 });

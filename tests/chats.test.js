@@ -113,4 +113,66 @@ check('historyFor returns last user/assistant turns only', () => {
   ]);
 });
 
-console.log(`\n${passed}/7 chats tests passed`);
+check('open behavior: fresh New Chat by default, last restores (v0.4.6)', () => {
+  const a = C.createChat(11000); C.addMessage(a, 'user', 'قديمة', 11001);
+  const b = C.createChat(12000); C.addMessage(b, 'user', 'أحدث', 12001);
+  const state = { chats: [a, b], activeId: a.id };
+  // default / unknown / 'new' => fresh empty draft, state untouched
+  for (const behavior of [undefined, 'new', 'bogus']) {
+    const draft = C.pickInitialChat(state, behavior, 13000);
+    assert.strictEqual(draft.messages.length, 0);
+    assert.ok(!state.chats.some((c) => c.id === draft.id), 'draft not in saved list');
+  }
+  assert.strictEqual(state.activeId, a.id, 'activeId preserved for last mode');
+  assert.strictEqual(state.chats.length, 2);
+  // 'last' => the saved active chat, even if another is newer
+  assert.strictEqual(C.pickInitialChat(state, 'last').id, a.id);
+  // 'last' with stale activeId => most recently updated saved chat
+  assert.strictEqual(C.pickInitialChat({ chats: [a, b], activeId: 'gone' }, 'last').id, b.id);
+  // 'last' with no saved chats => fresh draft; empty chats never restored
+  const empty = C.createChat(14000);
+  assert.strictEqual(C.pickInitialChat({ chats: [], activeId: null }, 'last').messages.length, 0);
+  assert.strictEqual(
+    C.pickInitialChat({ chats: [empty], activeId: empty.id }, 'last').id !== empty.id, true);
+  assert.strictEqual(C.normalizeOpenBehavior('last'), 'last');
+  assert.strictEqual(C.normalizeOpenBehavior('new'), 'new');
+  assert.strictEqual(C.normalizeOpenBehavior(undefined), 'new');
+});
+
+check('openBehavior survives export; invalid exports as new (v0.4.6)', () => {
+  const Library = require('../src/library.js');
+  const mk = (openBehavior) => Library.buildExport({
+    chats: [], memories: [], prompts: [], settings: { openBehavior, brains: [] },
+  }).settings.openBehavior;
+  assert.strictEqual(mk('last'), 'last');
+  assert.strictEqual(mk('new'), 'new');
+  assert.strictEqual(mk('bogus'), 'new');
+  assert.strictEqual(mk(undefined), 'new');
+});
+
+check('side drawer structure: select closes, delete does not (v0.4.6)', () => {
+  const fs = require('fs');
+  const html = fs.readFileSync(__dirname + '/../src/index.html', 'utf8');
+  const css = fs.readFileSync(__dirname + '/../src/styles.css', 'utf8');
+  const app = fs.readFileSync(__dirname + '/../src/app.js', 'utf8');
+  assert.ok(html.includes('class="chats-drawer"'), 'drawer aside present');
+  assert.ok(html.includes('class="panel-body"') && html.includes('class="chat-column"'),
+    'drawer + chat column share a flex row');
+  assert.ok(html.indexOf('chats-drawer') < html.indexOf('chat-column'),
+    'drawer first in DOM (inline-start side in RTL)');
+  assert.ok(!html.includes('chats-panel'), 'old top-drop panel gone');
+  assert.ok(css.includes('body.chats-open .chats-drawer { width:168px'),
+    'drawer opens as a 168px side column');
+  assert.ok(css.includes('.chat-column { flex:1; min-width:0'),
+    'chat column reflows beside the drawer');
+  const openChatBody = app.slice(app.indexOf('function openChat'));
+  assert.ok(openChatBody.indexOf('setChatsPanelOpen(false)')
+    < openChatBody.indexOf('activeChat = chat'),
+    'selecting a conversation closes the drawer');
+  assert.ok(app.includes('e.stopPropagation(); deleteSavedChat(chat.id)'),
+    'delete button does not trigger selection');
+  assert.ok(app.includes("else if (isChatsPanelOpen()) setChatsPanelOpen(false)"),
+    'Esc closes the drawer');
+});
+
+console.log(`\n${passed}/${passed} chats tests passed`);

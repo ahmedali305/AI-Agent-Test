@@ -286,6 +286,7 @@ img { -webkit-user-drag: none; user-select: none; -webkit-user-select: none; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 7px rgba(229, 72, 77, 0.25); } }
 .composer textarea {
   flex: 1;
+  min-width: 0; /* shrink beside the side drawer instead of pushing buttons out */
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -374,7 +375,7 @@ body.settings-open .agents-bar, body.settings-open .messages { display: none; }
 .secondary-btn { flex:none; background:var(--surface-2); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:8px 14px; font-size:13px; font-weight:600; cursor:pointer; font-family:inherit; }
 .secondary-btn:hover { border-color:var(--accent-2); }
 
-/* v0.3.2: chats bar + saved conversations drawer */
+/* v0.3.2: chats bar; v0.4.6: saved conversations as a side drawer */
 .chats-bar { flex:none; display:flex; gap:7px; padding:2px 16px 10px; }
 .new-chat-btn { flex:1; background:linear-gradient(140deg, var(--accent), #7c6cff); color:#fff; border:none; border-radius:999px; padding:8px 14px; font-size:13px; font-weight:700; font-family:inherit; cursor:pointer; }
 .new-chat-btn:hover { filter:brightness(1.1); }
@@ -382,8 +383,29 @@ body.settings-open .agents-bar, body.settings-open .messages { display: none; }
 .chats-toggle { flex:none; display:flex; align-items:center; gap:6px; background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:999px; padding:8px 13px; font-size:12.5px; font-family:inherit; cursor:pointer; }
 .chats-toggle:hover, .chats-toggle[aria-expanded="true"] { border-color:var(--accent-2); }
 .chats-count { background:var(--surface-2); border:1px solid var(--border); color:var(--muted); border-radius:999px; padding:0 7px; font-size:11px; line-height:1.7; }
-.chats-panel { flex:none; margin:0 16px 10px; background:#191c29; border:1px solid var(--border); border-radius:14px; padding:8px; }
-.chats-list { display:flex; flex-direction:column; gap:4px; max-height:196px; overflow-y:auto; scrollbar-width:thin; scrollbar-color:var(--surface-2) transparent; }
+/* v0.4.6 side drawer (Ahmed: not a cloud dropping from the top):
+   pressing «المحادثات» slides a column in from the side (inline-start
+   = right in RTL) and the chat column reflows responsively beside
+   it inside the fixed 400px window — no Electron resize. Selecting
+   a conversation closes the drawer back to full-width chat. */
+.panel-body { flex:1; min-height:0; display:flex; flex-direction:row; }
+.chat-column { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; }
+.chats-drawer { flex:none; width:0; overflow:hidden; visibility:hidden; background:#191c29; border-inline-end:1px solid transparent; transition:width .28s ease, visibility 0s linear .28s; }
+body.chats-open .chats-drawer { width:168px; visibility:visible; border-inline-end-color:var(--border); transition:width .28s ease; }
+.chats-drawer-inner { width:168px; height:100%; display:flex; flex-direction:column; gap:6px; padding:10px 8px; }
+.chats-drawer-title { flex:none; font-size:12px; font-weight:700; color:var(--muted); padding:0 4px; }
+.chats-drawer .chat-item { padding:7px 8px; gap:5px; }
+.chats-drawer .chat-item-del { width:28px; height:28px; }
+.chats-drawer .chat-item-date { font-size:10.5px; }
+/* Chat content compresses gracefully while the drawer is open. */
+body.chats-open .messages { padding-inline:10px; }
+body.chats-open .msg { max-width:94%; }
+body.chats-open .agents-bar { padding-inline:10px; }
+body.chats-open .composer { padding-inline:9px; gap:5px; }
+body.chats-open .composer textarea { padding-inline:9px; }
+body.chats-open .mic-status { margin-inline:9px; }
+body.chats-open .image-preview { margin-inline:10px; }
+.chats-list { flex:1; min-height:0; display:flex; flex-direction:column; gap:4px; overflow-y:auto; scrollbar-width:thin; scrollbar-color:var(--surface-2) transparent; }
 .chats-list::-webkit-scrollbar { width:6px; }
 .chats-list::-webkit-scrollbar-thumb { background:var(--surface-2); border-radius:999px; }
 .chat-item { display:flex; align-items:center; gap:8px; width:100%; text-align:start; background:transparent; border:1px solid transparent; border-radius:10px; padding:8px 10px; color:var(--text); font-family:inherit; cursor:pointer; }
@@ -397,16 +419,16 @@ body.settings-open .agents-bar, body.settings-open .messages { display: none; }
 .chat-item-del { flex:none; width:32px; height:32px; border-radius:9px; border:1px solid var(--border); background:var(--bg); color:var(--muted); cursor:pointer; font-size:15px; line-height:1; display:flex; align-items:center; justify-content:center; }
 .chat-item-del:hover { border-color:#e5484d; color:#ff8a8e; }
 .chats-empty { color:var(--muted); font-size:12.5px; text-align:center; padding:12px 8px; line-height:1.7; }
-.chats-hint { padding:7px 6px 2px; }
-body.settings-open .chats-bar, body.settings-open .chats-panel { display:none; }
-body.chats-open .agents-bar { display:none; }
+.chats-hint { flex:none; padding:2px 4px 0; font-size:11px; }
+body.settings-open .chats-bar, body.settings-open .chats-drawer { display:none; }
+body.settings-open .panel-body { flex:none; }
 
 /* v0.3.2 smooth motion: gentle entrances, soft typing, streaming caret */
 @keyframes msg-in { from { opacity:0; transform:translateY(7px); } to { opacity:1; transform:none; } }
 .msg { animation:msg-in .3s ease both; }
 .msg-system { animation-duration:.45s; }
 @keyframes panel-in { from { opacity:0; transform:translateY(-6px); } to { opacity:1; transform:none; } }
-.chats-panel, .settings { animation:panel-in .28s ease both; }
+.settings { animation:panel-in .28s ease both; }
 .chat-item, .new-chat-btn, .chats-toggle, .icon-btn { transition:background .18s ease, border-color .18s ease, filter .18s ease; }
 .typing { color:var(--muted); }
 .typing::after { content:""; display:inline-block; width:1.2em; text-align:start; animation:typing-dots 1.2s steps(4) infinite; }
@@ -462,3 +484,48 @@ button.library-item:hover { border-color:var(--accent-2); }
 .add-prompt-row, .export-row { display:flex; gap:8px; }
 .add-prompt-row input { flex:1; min-width:0; }
 .import-label { display:flex; align-items:center; cursor:pointer; }
+
+/* v0.4.4 microphone: recording status bar above the composer.
+   Compact, in-flow (never an overlay), RTL via logical properties. */
+.mic-status {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 16px 8px;
+  padding: 7px 12px;
+  background: rgba(229, 72, 77, 0.1);
+  border: 1px solid rgba(229, 72, 77, 0.4);
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--text);
+  animation: chip-in 0.3s ease;
+}
+.mic-status.transcribing {
+  background: rgba(14, 159, 143, 0.12);
+  border-color: rgba(14, 159, 143, 0.45);
+}
+.mic-dot {
+  flex: none;
+  width: 9px; height: 9px;
+  border-radius: 50%;
+  background: #e5484d;
+  animation: mic-pulse 1.1s ease-in-out infinite;
+}
+.mic-status.transcribing .mic-dot { background: var(--accent-2); }
+@keyframes mic-pulse {
+  50% { opacity: 0.35; box-shadow: 0 0 0 5px rgba(229, 72, 77, 0.18); }
+}
+.mic-status-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mic-timer { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 11.5px; }
+.round-btn.transcribing {
+  background: var(--accent-2);
+  border-color: var(--accent-2);
+  color: #fff;
+  cursor: wait;
+  animation: pulse 1.1s ease-in-out infinite;
+}
+.round-btn.requesting { opacity: 0.65; cursor: wait; }
+@media (prefers-reduced-motion: reduce) {
+  .mic-dot, .round-btn.transcribing { animation: none; }
+}

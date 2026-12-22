@@ -9,9 +9,9 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder",
-    "test": "node tests/brains.test.js && node tests/chats.test.js && node tests/search.test.js && node tests/library.test.js && node tests/code-agent.test.js"
+    "test": "node tests/brains.test.js && node tests/chats.test.js && node tests/search.test.js && node tests/library.test.js && node tests/code-agent.test.js && node tests/voice.test.js && node tests/local-whisper.test.js && node tests/identity.test.js"
   },
-  "version": "0.4.3",
+  "version": "0.4.7",
   "author": "Ahmed Ali",
   "license": "MIT",
   "build": {
@@ -39,6 +39,15 @@
       "target": "AppImage",
       "icon": "src/assets/icon.png",
       "category": "Utility"
-    }
+    },
+    "asarUnpack": [
+      "node_modules/onnxruntime-node/**",
+      "node_modules/@huggingface/**",
+      "node_modules/@img/**",
+      "node_modules/sharp/**"
+    ]
+  },
+  "dependencies": {
+    "@huggingface/transformers": "4.3.2"
   }
 }

@@ -9,8 +9,9 @@ const messagesEl = $('messages');
 const inputEl = $('input');
 const sendBtn = $('sendBtn');
 
-const { PRESETS, selectBrains, askWithFallback } = window.NemoBrains;
+const { PRESETS, selectBrains, askWithFallback, temperatureFor } = window.NemoBrains;
 const CodeAgent = window.NemoCodeAgent;
+const Identity = window.NemoIdentity;
 
 const AGENTS = [
   { id: 'device', name: 'Agent الجهاز', persona: 'You are a device diagnostics specialist. Explain system status clearly and suggest fixes.',
@@ -60,8 +61,13 @@ let sending = false; // chat switching/new/delete are locked while a reply is pe
    the chat it was asked in. */
 const Chats = window.NemoChats;
 const chatState = Chats.loadState(localStorage);
-let activeChat = chatState.chats.find((c) => c.id === chatState.activeId) || Chats.createChat();
-chatState.activeId = activeChat.id;
+/* v0.4.6 (Ahmed): open on a fresh New Chat by default instead of
+   returning to the same conversation; old chats stay in the list.
+   Settings «عند فتح التطبيق» can restore 'last conversation'.
+   A fresh draft is memory-only until its first message, and
+   chatState.activeId is left pointing at the last saved chat so
+   switching the setting back still finds it. */
+let activeChat = Chats.pickInitialChat(chatState, loadSettings().openBehavior);
 let quotaWarned = false;
 
 /* Personal library: explicit memories + prompt library (local only) */
@@ -111,7 +117,10 @@ function renderLibrary() {
 }
 
 function persistChats() {
-  if (!chatState.chats.some((c) => c.id === activeChat.id)) {
+  /* An empty draft stays out of the saved list until its first
+     message (v0.4.6) — no blank conversations accumulate. */
+  if (activeChat.messages.length
+    && !chatState.chats.some((c) => c.id === activeChat.id)) {
     chatState.chats.push(activeChat);
   }
   chatState.activeId = activeChat.id;
@@ -140,11 +149,15 @@ function loadSettings() {
         apiKey: s.apiKey || '',
       });
     }
-    s = { brains, mode: 'auto' };
+    s = { brains, mode: 'auto', openBehavior: s.openBehavior };
     saveSettings(s);
   }
   if (!s.mode) s.mode = 'auto';
   if (s.searchEnabled === undefined) s.searchEnabled = true;
+  s.micLanguage = window.NemoVoice.normalizeLanguage(s.micLanguage);
+  s.micEngine = window.NemoVoice.normalizeMicEngine(s.micEngine);
+  s.micQuality = window.NemoVoice.normalizeMicQuality(s.micQuality);
+  s.openBehavior = Chats.normalizeOpenBehavior(s.openBehavior);
   return s;
 }
 function saveSettings(s) { localStorage.setItem('paa_settings', JSON.stringify(s)); }
@@ -330,18 +343,19 @@ async function getDeviceStatus() {
   return lines.join('\n');
 }
 
-async function askBrain(agent, userText, imageDataUrl, priorHistory, onToken, sourceContext = '') {
+async function askBrain(agent, userText, imageDataUrl, priorHistory, onToken, sourceContext = '', corrective = false) {
   const s = loadSettings();
-  // The Code Agent has its own terse clean-code formats; the general
-  // encyclopedia instruction would fight them, so it is exempt.
-  const style = agent.id === 'code'
-    ? ''
-    : 'Answer like a scientific encyclopedia: structured, precise, with examples where useful. ';
-  const system =
-    `${agent.persona} You are Nemo AI, a personal assistant living on the user's laptop. ` +
-    'Always reply in the same language the user wrote in (Arabic, English, French, Spanish, German, or any other). ' +
-    style +
-    'If a fact may be outdated or uncertain, say so instead of guessing.' + Library.memoryContext(memories) + sourceContext;
+  /* v0.4.7: strong identity/honesty system prompt (name pinned to
+     Nemo AI/نيمو, real capabilities only, clean same-language
+     replies). The Code Agent keeps its terse formats. `corrective`
+     adds the anti-garble rewrite instruction for the one retry. */
+  const system = Identity.buildSystemPrompt({
+    persona: agent.persona,
+    agentId: agent.id,
+    corrective,
+    memoryContext: Library.memoryContext(memories),
+    sourceContext,
+  });
   const result = await askWithFallback({
     brains: s.brains, mode: s.mode, online: navigator.onLine, onToken,
     fetchFn: (url, opts) => fetch(url, opts),
@@ -351,7 +365,9 @@ async function askBrain(agent, userText, imageDataUrl, priorHistory, onToken, so
         ? [{ type: 'text', text: userText || 'Describe this image.' },
            { type: 'image_url', image_url: { url: imageDataUrl } }]
         : (userText || 'Describe this image.');
-      return { model: brain.model, messages: [
+      /* Low temperature (v0.4.7): provider defaults make small
+         local models garble; 0.3 general / 0.2 code+retry. */
+      return { model: brain.model, temperature: temperatureFor(agent.id, corrective), messages: [
         { role: 'system', content: system }, ...priorHistory, { role: 'user', content }] };
     },
   });
@@ -394,6 +410,7 @@ async function handleSend(userText) {
 
   let sources = [];
   let meta = null;
+  let garbleNote = false; // v0.4.7: reply stayed garbled after retry
   try {
     let reply;
     /* Explicit memory / prompt commands — handled locally, no brain. */
@@ -420,6 +437,17 @@ async function handleSend(userText) {
       }
       await revealText(bubble, reply);
       finalizeAssistant(bubble, reply);
+      return;
+    }
+    /* Identity questions («عرفني بنفسك», who are you...) — answered
+       deterministically in the user's language, no brain involved,
+       so a weak local model can never garble Nemo's own intro or
+       rename him «نيو» (v0.4.7, Ahmed's screenshot). No source
+       chips: meta stays null. */
+    const identity = !image ? Identity.identityReply(text) : null;
+    if (identity) {
+      await revealText(bubble, identity.text);
+      finalizeAssistant(bubble, identity.text);
       return;
     }
     /* Web search + sources for factual questions (toggleable). */
@@ -452,8 +480,30 @@ async function handleSend(userText) {
       } else if (image && !queue.some((b) => b.kind !== 'local')) {
         reply = 'الصورة محتاجة عقل سحابي Vision؛ العقل المحلي الحالي نصي بس. ضيف عقل سحابي من الإعدادات أو ابعت سؤال نصي.';
       } else {
-        const result = await askBrain(agent, text, image, priorHistory, onToken, window.NemoSearch.buildSourceContext(sources));
-        reply = result.text;
+        let result = await askBrain(agent, text, image, priorHistory, onToken, window.NemoSearch.buildSourceContext(sources));
+        /* Anti-garble guard (v0.4.7): if the reply looks garbled
+           (wrong self-name, broken Latin fragments in Arabic,
+           repetition loops), retry ONCE with a corrective prompt
+           and swap the bubble to the clean rewrite. Original is
+           never lost on retry failure; source chips (meta) are
+           untouched. Code replies with code blocks are exempt. */
+        let retryResult = null;
+        const guarded = await Identity.guardReply({
+          reply: result.text,
+          agentId: agent.id,
+          retryFn: async () => {
+            bubble.textContent = 'بيفكر';
+            retryResult = await askBrain(agent, text, image, priorHistory, onToken,
+              window.NemoSearch.buildSourceContext(sources), true);
+            return retryResult.text;
+          },
+        });
+        /* The fallback-brain note below must name the brain whose
+           text was actually kept — if the guard kept the original
+           (both garbled / retry empty), result stays the original. */
+        if (guarded.kept === 'retry' && retryResult) result = retryResult;
+        reply = guarded.text;
+        garbleNote = guarded.garbled;
         if (result.fallbackUsed) {
           const kindLabel = result.brain.kind === 'local' ? 'محلي (Offline)' : 'سحابي';
           addMessage(`رد عليك عقل ${kindLabel}: ${result.brain.name}`, 'system', null, bubble);
@@ -465,6 +515,9 @@ async function handleSend(userText) {
     }
     if (bubble.textContent !== reply) await revealText(bubble, reply);
     finalizeAssistant(bubble, reply, meta);
+    if (garbleNote) {
+      addMessage('ملحوظة صريحة: العقل اللي رد لخبط شوية في الصياغة وحاولت أصلحها مرة. لو الرد مش واضح، ابعت سؤالك تاني أو جرّب عقل أكبر/سحابي من الإعدادات.', 'system');
+    }
   } catch (err) {
     if (err.streamInterrupted && err.partialText) {
       // Brain died mid-reply: keep what was shown, never mix in another brain.
@@ -517,31 +570,452 @@ $('imageInput').addEventListener('change', (e) => {
 });
 $('removeImage').addEventListener('click', clearImage);
 
-/* Microphone (Web Speech API where available) */
+/* Microphone (v0.4.5): MediaRecorder + multilingual Whisper.
+   Root cause of the old bug: webkitSpeechRecognition in Electron has
+   no Google speech service behind it, so it errored and ended
+   instantly ("starts then stops"), and its single navigator.language
+   turned Arabic/English/French speech into gibberish, auto-sent with
+   no chance to fix a word. Now: record locally, transcribe with
+   Whisper (~100 languages, auto-detected) either on-device (local
+   engine, zero keys, offline after one-time model download) or via
+   a saved Groq/OpenAI key (cloud engine), then APPEND the text to
+   the composer for review — never auto-send.
+   States: idle -> requesting -> recording -> stopping ->
+   transcribing -> idle. 'stopping' makes double-stop a no-op.
+   Esc cancels a recording; 60s max; mic tracks always stopped. */
 const micBtn = $('micBtn');
-const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-if (SpeechRecognition) {
-  const recognition = new SpeechRecognition();
-  recognition.lang = navigator.language || 'ar-EG';
-  recognition.interimResults = false;
-  let listening = false;
-  recognition.onresult = (e) => {
-    const transcript = e.results[0][0].transcript;
-    inputEl.value = transcript;
-    autoGrow();
-    handleSend(transcript);
-  };
-  recognition.onend = () => { listening = false; micBtn.classList.remove('listening'); };
-  recognition.onerror = () => { listening = false; micBtn.classList.remove('listening'); };
-  micBtn.addEventListener('click', () => {
-    if (listening) { recognition.stop(); return; }
-    listening = true;
-    micBtn.classList.add('listening');
-    recognition.start();
+const Voice = window.NemoVoice;
+const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+const isElectron = /Electron/i.test(navigator.userAgent || '');
+let micState = 'idle';
+let micStream = null;
+let micRecorder = null;
+let micChunks = [];
+let micStartedAt = 0;
+let micTimerId = null;
+let micMaxTimerId = null;
+let micAudioCtx = null;
+let micAnalyser = null;
+let micPeakLevel = null;
+let micCancelled = false;
+let micEngineInUse = null;
+let webSpeechRec = null;
+let webSpeechBaseText = '';
+let webSpeechCancelled = false;
+/* Generation token: a getUserMedia promise from a cancelled attempt
+   must never resolve into (or reset) a newer session. */
+const micSession = Voice.createMicSessionGuard();
+
+function setMicStatus(text, { transcribing = false, timer = '' } = {}) {
+  const bar = $('micStatus');
+  if (!text) { bar.classList.add('hidden'); return; }
+  bar.classList.remove('hidden');
+  bar.classList.toggle('transcribing', transcribing);
+  $('micStatusText').textContent = text;
+  $('micTimer').textContent = timer;
+}
+function syncMicButton() {
+  micBtn.classList.toggle('listening', micState === 'recording' || micState === 'stopping');
+  micBtn.classList.toggle('transcribing', micState === 'transcribing');
+  micBtn.classList.toggle('requesting', micState === 'requesting');
+  micBtn.setAttribute('aria-pressed', String(micState === 'recording' || micState === 'stopping'));
+  micBtn.title = micState === 'recording' ? 'اضغط للإيقاف وتحويل الكلام لنص' : 'اتكلم بالمايك';
+}
+function formatMicTimer(ms) {
+  const s = Math.floor(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+function appendTranscript(text) {
+  const clean = String(text || '').trim();
+  if (!clean) return;
+  const existing = inputEl.value;
+  inputEl.value = existing && !/\s$/.test(existing) ? `${existing} ${clean}` : existing + clean;
+  autoGrow();
+  inputEl.focus();
+  inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
+}
+function micErrorMessage(err) {
+  const name = err && err.name;
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+    return 'المايك مرفوض. اسمح لـNemo بالمايك، ولو على Windows اتأكد من Settings > Privacy & security > Microphone إن الوصول للمايك مفعّل للتطبيقات، وبعدين حاول تاني.';
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError') {
+    return 'مش لاقي مايك على الجهاز. وصّل مايك أو اتأكد إنه مختار كجهاز إدخال افتراضي في إعدادات الصوت وحاول تاني.';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') {
+    return 'المايك مشغول أو مش قادر أوصله — غالبًا برنامج تاني مستخدمه. اقفل أي برنامج بيستخدم المايك وحاول تاني.';
+  }
+  if (err && err.code && Voice.ERROR_MESSAGES[err.code]) return err.message;
+  return 'حصلت مشكلة في المايك. حاول تاني.';
+}
+function stopMicTracks() {
+  if (micStream) micStream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
+  micStream = null;
+  if (micAudioCtx) { micAudioCtx.close().catch(() => {}); micAudioCtx = null; }
+  micAnalyser = null;
+}
+function resetMic() {
+  micState = 'idle';
+  micRecorder = null;
+  micChunks = [];
+  micEngineInUse = null;
+  if (micTimerId) clearInterval(micTimerId);
+  if (micMaxTimerId) clearTimeout(micMaxTimerId);
+  micTimerId = null;
+  micMaxTimerId = null;
+  stopMicTracks();
+  setMicStatus('');
+  syncMicButton();
+}
+function sampleMicLevel() {
+  /* A suspended AudioContext feeds the analyser silence: sampling it
+     would pin the peak at 0 and reject good takes as 'silent'.
+     Treat non-running as unknown peak (null) instead. */
+  if (!micAnalyser || !micAudioCtx || micAudioCtx.state !== 'running') return;
+  const data = new Uint8Array(micAnalyser.fftSize);
+  micAnalyser.getByteTimeDomainData(data);
+  let peak = 0;
+  for (const v of data) peak = Math.max(peak, Math.abs(v - 128) / 128);
+  micPeakLevel = Math.max(micPeakLevel || 0, peak);
+}
+function pickRecorderMime() {
+  if (typeof MediaRecorder === 'undefined') return null;
+  const candidates = [
+    'audio/webm;codecs=opus', 'audio/webm',
+    'audio/ogg;codecs=opus', 'audio/mp4',
+  ];
+  for (const mime of candidates) {
+    if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(mime)) return mime;
+  }
+  return ''; // browser default
+}
+
+/* Decode the recording and resample to 16kHz mono Float32Array —
+   the exact input the local Whisper pipeline expects. */
+async function decodeTo16kMono(blob) {
+  const arrayBuffer = await blob.arrayBuffer();
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new Ctx();
+  let decoded;
+  try {
+    decoded = await ctx.decodeAudioData(arrayBuffer);
+  } finally {
+    ctx.close().catch(() => {});
+  }
+  const targetLength = Math.max(1, Math.ceil(decoded.duration * 16000));
+  const offline = new OfflineAudioContext(1, targetLength, 16000);
+  const source = offline.createBufferSource();
+  source.buffer = decoded;
+  source.connect(offline.destination);
+  source.start();
+  const rendered = await offline.startRendering();
+  return new Float32Array(rendered.getChannelData(0));
+}
+
+async function transcribeRecording(blob, mimeType, language) {
+  if (micEngineInUse === 'local') {
+    if (!window.desktop || !window.desktop.transcribeLocal) {
+      throw Voice.voiceError('local-unavailable');
+    }
+    let samples;
+    try {
+      samples = await decodeTo16kMono(blob);
+    } catch (_) {
+      throw Voice.voiceError('decode');
+    }
+    const result = await window.desktop.transcribeLocal({
+      samples, language, online: navigator.onLine,
+      quality: loadSettings().micQuality,
+    });
+    if (!result || !result.ok) {
+      const err = Voice.voiceError((result && result.code) || 'local-failed');
+      if (result && result.message) err.message = result.message;
+      throw err;
+    }
+    return {
+      text: result.text,
+      detectedLanguage: result.detectedLanguage || null,
+      detectionFailed: Boolean(result.detectionFailed),
+    };
+  }
+  const result = await Voice.transcribeAudio({
+    brains: loadSettings().brains, blob, mimeType, language,
+    online: navigator.onLine, fetchFn: (url, opts) => fetch(url, opts),
   });
-} else {
-  micBtn.addEventListener('click', () => {
-    renderMessage('المايك مش مدعوم في البيئة دي. جربه في Chrome، أو في نسخة سطح المكتب بعد تفعيل خدمة تحويل الكلام لنص سحابيًا.', 'assistant');
+  return { text: result.text, detectedLanguage: null, detectionFailed: false };
+}
+
+async function finishRecording() {
+  if (micState !== 'stopping' && micState !== 'recording') return; // once only
+  micState = 'transcribing';
+  const durationMs = Date.now() - micStartedAt;
+  const mimeType = (micRecorder && micRecorder.mimeType) || 'audio/webm';
+  const blob = new Blob(micChunks, { type: mimeType });
+  const language = loadSettings().micLanguage;
+  const assessment = Voice.assessRecording({
+    durationMs, peakLevel: micPeakLevel, byteSize: blob.size,
+  });
+  stopMicTracks();
+  if (!assessment.ok) {
+    resetMic();
+    renderMessage(assessment.message, 'system');
+    inputEl.focus();
+    return;
+  }
+  syncMicButton();
+  setMicStatus(micEngineInUse === 'local' ? 'بيحوّل الكلام لنص محليًا…' : 'بيحوّل الكلام لنص…',
+    { transcribing: true });
+  try {
+    const { text, detectedLanguage, detectionFailed } =
+      await transcribeRecording(blob, mimeType, language);
+    resetMic();
+    appendTranscript(text); // review first — never auto-sent
+    if (detectionFailed) {
+      // Never silently pass off the English-default fallback as a
+      // detection: tell the user how to get a reliable transcript.
+      renderMessage('ما قدرتش أكتشف لغة الكلام تلقائيًا المرة دي، فالنص ممكن يكون مش دقيق. لو طلع ملخبط، اختار لغة المايك بنفسك من الإعدادات (مثلًا «عربي») وحاول تاني.', 'system');
+    } else if (detectedLanguage && language === 'auto') {
+      setMicStatus(`اكتشفت اللغة: ${Voice.languageLabel(detectedLanguage)}`);
+      setTimeout(() => { if (micState === 'idle') setMicStatus(''); }, 3500);
+    }
+  } catch (err) {
+    resetMic();
+    renderMessage(micErrorMessage(err), 'system');
+    inputEl.focus();
+  }
+}
+
+async function startRecording(engine) {
+  const generation = micSession.next();
+  micState = 'requesting';
+  micEngineInUse = engine;
+  micCancelled = false;
+  micPeakLevel = null;
+  syncMicButton();
+  setMicStatus('بيطلب إذن المايك…', { transcribing: true });
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: 1,
+      },
+    });
+  } catch (err) {
+    if (!micSession.isCurrent(generation)) return; // stale: never reset a newer session
+    resetMic();
+    renderMessage(micErrorMessage(err), 'system');
+    return;
+  }
+  if (!micSession.isCurrent(generation) || micState !== 'requesting') {
+    // Cancelled (and maybe already restarted) while permission was
+    // pending: discard this stale stream, touch nothing else.
+    stream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
+    return;
+  }
+  const mimeType = pickRecorderMime();
+  if (mimeType === null) {
+    stream.getTracks().forEach((t) => t.stop());
+    resetMic();
+    renderMessage('تسجيل الصوت مش مدعوم في البيئة دي. جرب نسخة سطح المكتب أو Chrome حديث.', 'system');
+    return;
+  }
+  micStream = stream;
+  micChunks = [];
+  try {
+    micRecorder = mimeType
+      ? new MediaRecorder(stream, { mimeType })
+      : new MediaRecorder(stream);
+  } catch (err) {
+    resetMic();
+    renderMessage(micErrorMessage(err), 'system');
+    return;
+  }
+  const recorder = micRecorder;
+  recorder.ondataavailable = (e) => {
+    if (micRecorder === recorder && e.data && e.data.size) micChunks.push(e.data);
+  };
+  recorder.onstop = () => {
+    if (micRecorder !== recorder) return; // stale recorder, already reset
+    if (micCancelled) { resetMic(); inputEl.focus(); return; }
+    finishRecording();
+  };
+  recorder.onerror = () => {
+    if (micRecorder === recorder && (micState === 'recording' || micState === 'stopping')) {
+      resetMic();
+      renderMessage('التسجيل وقف بسبب مشكلة في المايك. حاول تاني.', 'system');
+    }
+  };
+  /* Live level for silence detection (best-effort: recording still
+     works if AudioContext is unavailable). */
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    micAudioCtx = new Ctx();
+    /* Created after the getUserMedia await, so the click's user
+       activation may be gone and the context starts 'suspended'.
+       Resume it; until it is running, sampleMicLevel leaves the
+       peak unknown instead of falsely rejecting the take. */
+    if (micAudioCtx.state === 'suspended' && micAudioCtx.resume) {
+      micAudioCtx.resume().catch(() => {});
+    }
+    const source = micAudioCtx.createMediaStreamSource(stream);
+    micAnalyser = micAudioCtx.createAnalyser();
+    micAnalyser.fftSize = 2048;
+    source.connect(micAnalyser);
+  } catch (_) { micAudioCtx = null; micAnalyser = null; }
+
+  micStartedAt = Date.now();
+  micState = 'recording';
+  syncMicButton();
+  const micLang = loadSettings().micLanguage;
+  const langLabel = micLang === 'auto' ? 'تلقائي' : Voice.languageLabel(micLang);
+  const updateStatus = () => {
+    sampleMicLevel();
+    setMicStatus(`بيسجّل (${langLabel}) — اضغط المايك للإيقاف`,
+      { timer: formatMicTimer(Date.now() - micStartedAt) });
+  };
+  updateStatus();
+  micTimerId = setInterval(updateStatus, 250);
+  micMaxTimerId = setTimeout(() => stopRecording(false), Voice.MAX_DURATION_MS);
+  micRecorder.start(250);
+}
+
+function stopRecording(cancel = false) {
+  const decision = Voice.micStopDecision(micState, cancel);
+  if (decision.action === 'ignore') return; // double-stop race: no-op
+  if (decision.action === 'cancel-request') {
+    micCancelled = true;
+    micSession.invalidate(); // stale getUserMedia will be discarded
+    resetMic();
+    return;
+  }
+  if (decision.action === 'cancel-stopping') {
+    micCancelled = true; // onstop will discard the take
+    return;
+  }
+  // action 'stop': leave 'recording' BEFORE recorder.stop() so any
+  // second click/Esc/timer sees 'stopping' and cannot stop again
+  // (a second stop() throws and used to wipe the chunks).
+  micCancelled = cancel;
+  micState = decision.nextState; // 'stopping'
+  syncMicButton();
+  setMicStatus(cancel ? 'بيوقف التسجيل…' : 'بيوقف وبيحوّل الكلام لنص…',
+    { transcribing: true });
+  if (micTimerId) clearInterval(micTimerId);
+  if (micMaxTimerId) clearTimeout(micMaxTimerId);
+  micTimerId = null;
+  micMaxTimerId = null;
+  if (!micRecorder || micRecorder.state === 'inactive') {
+    /* Recorder already inactive but onstop has not run (or never
+       will): finish from the chunks we have instead of losing them. */
+    if (micCancelled) { resetMic(); inputEl.focus(); } else finishRecording();
+    return;
+  }
+  try { micRecorder.stop(); } catch (_) {
+    if (micCancelled) { resetMic(); inputEl.focus(); } else finishRecording();
+  }
+}
+
+/* Plain-browser, no-key fallback: Web Speech with the SELECTED
+   language, interim results visible in the composer, no auto-send.
+   Never used in Electron (no speech service behind it there). */
+function startWebSpeech(language) {
+  webSpeechBaseText = inputEl.value;
+  webSpeechCancelled = false;
+  const rec = new SpeechRecognitionCtor();
+  webSpeechRec = rec;
+  rec.lang = Voice.webSpeechLocale(language) || navigator.language || 'ar-EG';
+  rec.interimResults = true;
+  rec.continuous = false;
+  micState = 'recording';
+  micEngineInUse = 'webspeech';
+  syncMicButton();
+  setMicStatus(`بيسمع (${language === 'auto' ? 'تلقائي' : Voice.languageLabel(language)}) — اضغط المايك للإيقاف`);
+  rec.onresult = (e) => {
+    /* Rebuild from the full results list every event — accumulating
+       finals duplicates them, each event repeats earlier finals. */
+    inputEl.value = Voice.composeWebSpeechText(webSpeechBaseText, e.results);
+    autoGrow();
+  };
+  rec.onerror = (e) => {
+    const messages = {
+      'not-allowed': 'المايك مرفوض في المتصفح. اسمح بالمايك من إعدادات الموقع وحاول تاني.',
+      'audio-capture': 'مش لاقي مايك على الجهاز. وصّل مايك وحاول تاني.',
+      'no-speech': 'ما سمعتش كلام. قرّب من المايك وحاول تاني.',
+      network: 'خدمة تحويل الكلام في المتصفح محتاجة إنترنت. وصّل الإنترنت وحاول تاني.',
+      'language-not-supported': 'اللغة المختارة مش مدعومة في خدمة كلام المتصفح. اختار «تلقائي» أو لغة تانية من الإعدادات.',
+    };
+    if (messages[e.error]) renderMessage(messages[e.error], 'system');
+  };
+  rec.onend = () => {
+    webSpeechRec = null;
+    if (webSpeechCancelled) { // Esc-abort: restore pre-dictation text
+      inputEl.value = webSpeechBaseText;
+      autoGrow();
+    }
+    webSpeechCancelled = false;
+    resetMic();
+    inputEl.focus();
+  };
+  try { rec.start(); } catch (_) { resetMic(); }
+}
+
+micBtn.addEventListener('click', () => {
+  if (micState === 'recording') {
+    if (webSpeechRec) {
+      micState = 'stopping'; // second click becomes a no-op below
+      syncMicButton();
+      try { webSpeechRec.stop(); } catch (_) { resetMic(); }
+    } else stopRecording(false);
+    return;
+  }
+  if (micState !== 'idle') return; // requesting/transcribing: no double-click races
+  const settings = loadSettings();
+  const selection = Voice.selectMicEngine({
+    engine: settings.micEngine,
+    brains: settings.brains,
+    online: navigator.onLine,
+    isElectron,
+    webSpeechAvailable: Boolean(SpeechRecognitionCtor),
+  });
+  if (!selection.engine) {
+    /* Never record-and-lose: explain first, open Settings. */
+    renderMessage(Voice.ERROR_MESSAGES[selection.code] || Voice.ERROR_MESSAGES.unknown, 'system');
+    if ($('settings').classList.contains('hidden')) $('settingsBtn').click();
+    return;
+  }
+  if (selection.engine === 'webspeech') startWebSpeech(settings.micLanguage);
+  else startRecording(selection.engine);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (webSpeechRec) {
+    webSpeechCancelled = true; // onend restores the base text
+    try { webSpeechRec.abort(); } catch (_) {
+      inputEl.value = webSpeechBaseText; autoGrow(); resetMic();
+    }
+  } else if (micState === 'recording' || micState === 'requesting'
+    || micState === 'stopping') stopRecording(true);
+  else if (isChatsPanelOpen()) setChatsPanelOpen(false);
+});
+
+/* Local-model download progress from the main process. */
+if (window.desktop && window.desktop.onLocalWhisperProgress) {
+  window.desktop.onLocalWhisperProgress((progress) => {
+    if (micState !== 'transcribing' || micEngineInUse !== 'local') return;
+    if (progress.phase === 'downloading') {
+      /* Percent + real MB ride in the timer slot (flex:none) so the
+         ellipsis on the text can never truncate them at 400px.
+         Percent is byte-honest since v0.4.6 (seeded model total). */
+      const mb = progress.totalMB
+        ? ` · ${progress.loadedMB || 0}/${progress.totalMB} MB` : '';
+      setMicStatus('بينزّل نموذج السمع (مرة واحدة)…',
+        { transcribing: true, timer: `${progress.percent}%${mb}` });
+    } else if (progress.phase === 'loading' || progress.phase === 'ready') {
+      setMicStatus('بيحوّل الكلام لنص محليًا…', { transcribing: true });
+    }
   });
 }
 
@@ -591,16 +1065,63 @@ $('addBrainBtn').addEventListener('click', () => {
   draftBrains.push({ name: preset.name, kind: preset.kind, baseUrl: preset.baseUrl, model: preset.model, apiKey: '' });
   renderBrains();
 });
+/* Mic language: full Whisper list (~100 languages), auto first.
+   Options are built from voice.js so the list lives in one place. */
+function syncMicSettings() {
+  const s = loadSettings();
+  const langSelect = $('micLanguage');
+  if (langSelect.options.length !== Voice.LANGUAGES.length) {
+    langSelect.innerHTML = '';
+    for (const lang of Voice.LANGUAGES) {
+      const option = document.createElement('option');
+      option.value = lang.code;
+      option.textContent = lang.code === 'auto' ? lang.label : `${lang.label} (${lang.code})`;
+      langSelect.appendChild(option);
+    }
+  }
+  langSelect.value = s.micLanguage;
+  $('micEngine').value = s.micEngine;
+  $('micQuality').value = s.micQuality;
+  $('openBehavior').value = s.openBehavior;
+}
+$('micLanguage').addEventListener('change', (e) => {
+  const s = loadSettings();
+  s.micLanguage = Voice.normalizeLanguage(e.target.value);
+  saveSettings(s);
+});
+$('micEngine').addEventListener('change', (e) => {
+  const s = loadSettings();
+  s.micEngine = Voice.normalizeMicEngine(e.target.value);
+  saveSettings(s);
+});
+$('micQuality').addEventListener('change', (e) => {
+  const s = loadSettings();
+  s.micQuality = Voice.normalizeMicQuality(e.target.value);
+  saveSettings(s);
+});
+$('openBehavior').addEventListener('change', (e) => {
+  const s = loadSettings();
+  s.openBehavior = Chats.normalizeOpenBehavior(e.target.value);
+  saveSettings(s);
+});
+syncMicSettings();
+
 $('settingsBtn').addEventListener('click', () => {
   const s = loadSettings();
   draftBrains = JSON.parse(JSON.stringify(s.brains));
   renderBrains();
+  syncMicSettings();
   const nowHidden = $('settings').classList.toggle('hidden');
   document.body.classList.toggle('settings-open', !nowHidden);
+  if (!nowHidden) setChatsPanelOpen(false);
 });
 $('saveSettings').addEventListener('click', () => {
   const s = loadSettings();
   s.brains = draftBrains.filter((b) => b.baseUrl || b.model || b.apiKey);
+  s.micLanguage = Voice.normalizeLanguage($('micLanguage').value);
+  s.micEngine = Voice.normalizeMicEngine($('micEngine').value);
+  s.micQuality = Voice.normalizeMicQuality($('micQuality').value);
+  s.openBehavior = Chats.normalizeOpenBehavior($('openBehavior').value);
   saveSettings(s);
   syncModeSelect();
   $('settings').classList.add('hidden');
@@ -770,11 +1291,18 @@ function renderActiveChat() {
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 
+/* Side drawer (v0.4.6): slides in from the side, chat reflows
+   beside it; selecting a conversation closes it (openChat). */
 function setChatsPanelOpen(open) {
-  $('chatsPanel').classList.toggle('hidden', !open);
+  const drawer = $('chatsPanel');
+  drawer.setAttribute('aria-hidden', String(!open));
+  drawer.inert = !open; // keep keyboard focus out while closed
   $('chatsToggle').setAttribute('aria-expanded', String(open));
   document.body.classList.toggle('chats-open', open);
   if (open) renderChatsList();
+}
+function isChatsPanelOpen() {
+  return document.body.classList.contains('chats-open');
 }
 
 function syncChatControls() {
@@ -785,7 +1313,9 @@ function syncChatControls() {
 }
 
 function openChat(id) {
-  if (sending || id === activeChat.id) return;
+  if (sending) return;
+  setChatsPanelOpen(false); // picking a chat closes the drawer
+  if (id === activeChat.id) { inputEl.focus(); return; }
   const chat = chatState.chats.find((c) => c.id === id);
   if (!chat) return;
   activeChat = chat;
@@ -797,6 +1327,7 @@ function openChat(id) {
 
 function startNewChat() {
   if (sending) return;
+  setChatsPanelOpen(false);
   if (!activeChat.messages.length) { inputEl.focus(); return; } // already a fresh draft
   activeChat = Chats.createChat();
   chatState.activeId = activeChat.id;
@@ -821,7 +1352,7 @@ function deleteSavedChat(id) {
 $('newChatBtn').addEventListener('click', startNewChat);
 $('chatsToggle').addEventListener('click', () => {
   if (sending) return;
-  setChatsPanelOpen($('chatsPanel').classList.contains('hidden'));
+  setChatsPanelOpen(!isChatsPanelOpen());
 });
 
 /* Library UI: add prompt, clear memories, export/import */
@@ -874,20 +1405,24 @@ $('importInput').addEventListener('change', async (e) => {
   if (data.settings) {
     if (data.settings.mode) s.mode = data.settings.mode;
     if (data.settings.searchEnabled !== undefined) s.searchEnabled = data.settings.searchEnabled;
+    if (data.settings.micLanguage !== undefined) s.micLanguage = Voice.normalizeLanguage(data.settings.micLanguage);
+    if (data.settings.micEngine !== undefined) s.micEngine = Voice.normalizeMicEngine(data.settings.micEngine);
+    if (data.settings.micQuality !== undefined) s.micQuality = Voice.normalizeMicQuality(data.settings.micQuality);
+    if (data.settings.openBehavior !== undefined) s.openBehavior = Chats.normalizeOpenBehavior(data.settings.openBehavior);
     for (const b of data.settings.brains || []) {
       if (b.baseUrl && !s.brains.some((x) => x.baseUrl === b.baseUrl && x.model === b.model)) {
         s.brains.push({ ...b, apiKey: '' }); // keys are never imported
       }
     }
     saveSettings(s);
-    syncModeSelect(); syncSearchToggle();
+    syncModeSelect(); syncSearchToggle(); syncMicSettings();
   }
   persistChats(); persistLibrary(); renderActiveChat();
   renderMessage(`تم الاستيراد والدمج: ${chatsMerge.added + chatsMerge.updated} محادثة، ${memMerge.added + memMerge.updated} ذكرى، ${promptMerge.added + promptMerge.updated} برومبت. مفاتيح API مش بتتنقل — دخّلها تاني من الإعدادات لو ضفت عقول جديدة.`, 'system');
 });
 renderLibrary();
 
-/* Restore the last active conversation (or a clean draft on first run) */
+/* Open on a fresh New Chat (default) or the last conversation, per Settings */
 renderActiveChat();
 inputEl.focus();
 

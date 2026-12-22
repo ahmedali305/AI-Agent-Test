@@ -1,5 +1,6 @@
-const { app, BrowserWindow, ipcMain, screen, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, shell, session } = require('electron');
 const NemoSearch = require('./src/search.js');
+const LocalWhisper = require('./src/local-whisper.js');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
@@ -128,5 +129,109 @@ ipcMain.handle('open-external', async (_e, url) => {
   if (NemoSearch.isHttps(url)) await shell.openExternal(url);
 });
 
-app.whenReady().then(createWindow);
+/* Microphone permission (v0.4.4): grant ONLY media/audio capture to
+   the app's own src/index.html renderer; deny everything else (camera,
+   geolocation, notifications, …) and any other origin. Without a
+   handler Electron denies getUserMedia by default in some setups,
+   which was part of "the mic starts then stops". Windows itself may
+   still block the mic in Settings > Privacy > Microphone — the
+   renderer explains that when permission is denied. */
+function installPermissionHandlers() {
+  /* Only the app's own page (src/index.html) — not any file:// URL.
+     A bare file:// origin (what the check handler may report) is
+     accepted only when the webContents itself is on that page. */
+  const isOwnPage = (url) => {
+    if (typeof url !== 'string') return false;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'file:') return false;
+      return decodeURIComponent(parsed.pathname).endsWith('/src/index.html');
+    } catch (_) { return false; }
+  };
+  const isOwnRenderer = (url, webContents) => {
+    if (isOwnPage(url)) return true;
+    const bareOrigin = url === 'file://' || url === 'file:///' || !url;
+    return bareOrigin && Boolean(webContents) && isOwnPage(webContents.getURL());
+  };
+  const isAudioRequest = (permission, details = {}) => {
+    if (permission === 'audioCapture') return true;
+    if (permission !== 'media') return false;
+    const types = details.mediaTypes || [];
+    return types.length > 0 && types.every((t) => t === 'audio');
+  };
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    const url = (details && details.requestingUrl) || webContents.getURL();
+    callback(isOwnRenderer(url, webContents) && isAudioRequest(permission, details));
+  });
+  session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
+    const url = (details && details.requestingUrl) || requestingOrigin || '';
+    return isOwnRenderer(url, webContents) && isAudioRequest(permission, details || {});
+  });
+}
+
+/* Local Whisper ear (v0.4.5): runs in the main process so the
+   renderer stays light and the model cache lives in userData —
+   downloaded once (~250MB quantized), then fully offline with zero
+   API keys. Transformers.js is ESM, hence dynamic import. The
+   pipeline object exposes .model/.processor, which the local
+   language-detection pass needs (the library itself defaults to
+   English when no language is given — see src/local-whisper.js). */
+let localTranscriber = null;
+function getLocalTranscriber() {
+  if (!localTranscriber) {
+    localTranscriber = LocalWhisper.createLocalTranscriber({
+      onProgress: (progress) => {
+        if (win && !win.isDestroyed()) {
+          win.webContents.send('local-whisper-progress', progress);
+        }
+      },
+      loadPipeline: async ({ onProgress, modelId, dtype }) => {
+        const { pipeline, env } = await import('@huggingface/transformers');
+        env.cacheDir = path.join(app.getPath('userData'), 'whisper-models');
+        const transcriber = await pipeline('automatic-speech-recognition', modelId, {
+          dtype: dtype || 'q8',
+          progress_callback: onProgress,
+        });
+        return {
+          transcribe: (samples, options) => transcriber(samples, options),
+          detectLanguage: (samples) =>
+            LocalWhisper.detectLanguageWithPipeline(transcriber, samples),
+        };
+      },
+    });
+  }
+  return localTranscriber;
+}
+
+ipcMain.handle('transcribe-local', async (_e, payload = {}) => {
+  try {
+    const samples = payload.samples instanceof Float32Array
+      ? payload.samples
+      : Float32Array.from(payload.samples || []);
+    // 60s at 16kHz is the recording cap; reject anything absurd.
+    if (!samples.length || samples.length > LocalWhisper.SAMPLE_RATE * 120) {
+      return { ok: false, code: 'empty' };
+    }
+    const result = await getLocalTranscriber().transcribe(
+      samples, payload.language || 'auto',
+      { online: payload.online !== false, quality: payload.quality });
+    return {
+      ok: true, text: result.text, engine: 'local', model: result.model,
+      quality: result.quality,
+      detectedLanguage: result.detectedLanguage || null,
+      detectionFailed: Boolean(result.detectionFailed),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      code: (err && err.code) || 'local-failed',
+      message: err && err.message,
+    };
+  }
+});
+
+app.whenReady().then(() => {
+  installPermissionHandlers();
+  createWindow();
+});
 app.on('window-all-closed', () => app.quit());
