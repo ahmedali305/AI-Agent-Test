@@ -77,9 +77,8 @@
 
     <section class="chats-bar" aria-label="المحادثات">
       <button type="button" id="newChatBtn" class="new-chat-btn" title="افتح محادثة جديدة">+ محادثة جديدة</button>
-      <button type="button" id="searchToggle" class="chats-toggle search-toggle" aria-pressed="true" title="البحث في المصادر الموثوقة قبل الرد">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-        <span>المصادر</span>
+      <button type="button" id="searchToggle" class="chats-toggle search-toggle" aria-pressed="true" aria-label="بحث المصادر الموثوقة" title="بحث المصادر الموثوقة">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
       </button>
       <button type="button" id="chatsToggle" class="chats-toggle" aria-expanded="false" title="المحادثات المحفوظة">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
@@ -106,12 +105,6 @@
       </div>
     </section>
 
-    <section class="quick-actions">
-      <button data-prompt="إيه حالة الجهاز؟">حالة الجهاز</button>
-      <button data-prompt="اشرح لي فكرة الـAI Agents ببساطة">اشرح لي</button>
-      <button data-prompt="اكتب لي كود JavaScript صغير">اكتب كود</button>
-    </section>
-
     <div id="imagePreview" class="image-preview hidden">
       <img id="previewImg" alt="الصورة المرفقة" />
       <button id="removeImage" aria-label="شيل الصورة">×</button>
@@ -132,6 +125,7 @@
   <script src="chats.js"></script>
   <script src="search.js"></script>
   <script src="library.js"></script>
+  <script src="code-agent.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

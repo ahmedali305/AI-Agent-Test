@@ -10,12 +10,13 @@ const inputEl = $('input');
 const sendBtn = $('sendBtn');
 
 const { PRESETS, selectBrains, askWithFallback } = window.NemoBrains;
+const CodeAgent = window.NemoCodeAgent;
 
 const AGENTS = [
   { id: 'device', name: 'Agent الجهاز', persona: 'You are a device diagnostics specialist. Explain system status clearly and suggest fixes.',
     keywords: ['حالة الجهاز', 'الجهاز', 'رام', 'ram', 'cpu', 'معالج', 'بطارية', 'battery', 'disk', 'ديسك', 'مساحة', 'device', 'system status', 'ordinateur', 'ordenador', 'gerät'] },
-  { id: 'code', name: 'Agent الكود', persona: 'You are an expert programming assistant. Give clean, working code with brief explanations.',
-    keywords: ['كود', 'code', 'javascript', 'python', 'برمجة', 'function', 'bug', 'خطأ في الكود', 'html', 'css', 'código', 'programmieren'] },
+  { id: 'code', name: 'Agent الكود', persona: CodeAgent.PERSONA,
+    keywords: CodeAgent.CODE_KEYWORDS },
   { id: 'study', name: 'Agent الدراسة', persona: 'You are a patient tutor. Explain step by step with simple examples.',
     keywords: ['اشرح', 'explain', 'علمني', 'درس', 'مذاكرة', 'study', 'explique', 'explica', 'erkläre'] },
   { id: 'research', name: 'Agent البحث', persona: 'You are a research assistant. Summarize, compare, and structure information clearly.',
@@ -216,9 +217,12 @@ function finalizeAssistant(div, text, meta = null) {
   smoothScrollToBottom();
 }
 
-/* Sources + qualitative confidence under a reply. Built with DOM
-   text nodes only (no HTML injection from search results); links
-   open in the system browser, https only. */
+/* Sources + qualitative confidence under a reply, as floating
+   chips (v0.4.1): confidence chip first, then one pill per source
+   with the site name — in the message flow under the reply, never
+   an overlay. Built with DOM text nodes only (no HTML injection
+   from search results); links open in the system browser, https
+   only. Full title stays in the tooltip / aria-label. */
 function renderSources(sources, confidenceLevel) {
   const Search = window.NemoSearch;
   const computed = Search.confidenceFor(sources);
@@ -227,41 +231,45 @@ function renderSources(sources, confidenceLevel) {
     : computed;
   const box = document.createElement('div');
   box.className = 'sources';
-  const head = document.createElement('div');
-  head.className = 'sources-head';
-  const title = document.createElement('span');
-  title.className = 'sources-title';
-  title.textContent = sources.length ? 'المصادر' : 'التحقق';
+  box.setAttribute('aria-label', sources.length ? 'المصادر' : 'التحقق');
+  const row = document.createElement('div');
+  row.className = 'sources-chips';
   const badge = document.createElement('span');
   badge.className = `confidence confidence-${conf.level}`;
   badge.textContent = conf.label;
   badge.title = conf.detail;
-  head.append(title, badge);
-  box.appendChild(head);
+  row.appendChild(badge);
+  let shown = 0;
+  sources.forEach((src, i) => {
+    if (!Search.isHttps(src.url)) return;
+    shown += 1;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'source-chip';
+    btn.style.animationDelay = `${shown * 70}ms`;
+    const domain = src.domain || Search.hostnameOf(src.url);
+    btn.title = src.title ? `${src.title}\n${src.url}` : src.url;
+    btn.setAttribute('aria-label', `المصدر ${i + 1}: ${src.source || domain} — ${src.title || domain}`);
+    const num = document.createElement('span'); num.className = 'source-num'; num.textContent = `${i + 1}`;
+    const name = document.createElement('span'); name.className = 'source-name'; name.dir = 'auto';
+    name.textContent = src.source || domain;
+    btn.append(num, name);
+    /* Domain shows only when there is no friendly site name;
+       otherwise it stays in the tooltip so chips stay compact
+       enough to float side by side. */
+    btn.addEventListener('click', () => {
+      if (window.desktop && window.desktop.openExternal) window.desktop.openExternal(src.url);
+      else window.open(src.url, '_blank', 'noopener');
+    });
+    row.appendChild(btn);
+  });
+  box.appendChild(row);
   if (conf.detail) {
     const hint = document.createElement('p');
     hint.className = 'sources-hint';
     hint.textContent = conf.detail;
     box.appendChild(hint);
   }
-  sources.forEach((src, i) => {
-    if (!Search.isHttps(src.url)) return;
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'source-link';
-    btn.title = src.url;
-    const num = document.createElement('span'); num.className = 'source-num'; num.textContent = `[${i + 1}]`;
-    const name = document.createElement('span'); name.className = 'source-name'; name.dir = 'auto';
-    name.textContent = src.source ? `${src.source} — ${src.title}` : src.title;
-    const dom = document.createElement('span'); dom.className = 'source-domain'; dom.dir = 'ltr';
-    dom.textContent = src.domain || Search.hostnameOf(src.url);
-    btn.append(num, name, dom);
-    btn.addEventListener('click', () => {
-      if (window.desktop && window.desktop.openExternal) window.desktop.openExternal(src.url);
-      else window.open(src.url, '_blank', 'noopener');
-    });
-    box.appendChild(btn);
-  });
   messagesEl.appendChild(box);
   smoothScrollToBottom();
   return box;
@@ -289,9 +297,10 @@ function spawnAgentChip(agent) {
 }
 
 function routeAgent(text) {
-  const lower = text.toLowerCase();
+  // Any pasted code / error message goes straight to the Code Agent.
+  if (CodeAgent.looksLikeCode(text)) return AGENTS.find((a) => a.id === 'code');
   for (const agent of AGENTS) {
-    if (agent.keywords.some((k) => lower.includes(k))) return agent;
+    if (agent.keywords.some((k) => CodeAgent.matchesKeyword(text, k))) return agent;
   }
   return AGENTS[AGENTS.length - 1];
 }
@@ -323,10 +332,15 @@ async function getDeviceStatus() {
 
 async function askBrain(agent, userText, imageDataUrl, priorHistory, onToken, sourceContext = '') {
   const s = loadSettings();
+  // The Code Agent has its own terse clean-code formats; the general
+  // encyclopedia instruction would fight them, so it is exempt.
+  const style = agent.id === 'code'
+    ? ''
+    : 'Answer like a scientific encyclopedia: structured, precise, with examples where useful. ';
   const system =
     `${agent.persona} You are Nemo AI, a personal assistant living on the user's laptop. ` +
     'Always reply in the same language the user wrote in (Arabic, English, French, Spanish, German, or any other). ' +
-    'Answer like a scientific encyclopedia: structured, precise, with examples where useful. ' +
+    style +
     'If a fact may be outdated or uncertain, say so instead of guessing.' + Library.memoryContext(memories) + sourceContext;
   const result = await askWithFallback({
     brains: s.brains, mode: s.mode, online: navigator.onLine, onToken,
@@ -483,10 +497,6 @@ $('composer').addEventListener('submit', (e) => {
   e.preventDefault();
   handleSend(inputEl.value);
 });
-document.querySelectorAll('.quick-actions button').forEach((btn) => {
-  btn.addEventListener('click', () => handleSend(btn.dataset.prompt));
-});
-
 /* Image upload */
 function clearImage() {
   attachedImage = null;
@@ -639,10 +649,15 @@ $('closeBtn').addEventListener('click', () => {
   else window.close();
 });
 
-/* Manual window drag (orb + panel header). A plain click still works:
-   movement under the threshold is a click; past it, it's a drag and the
-   click is suppressed. Native image drag is disabled in CSS/HTML so the
-   cursor never shows not-allowed. */
+/* Manual window drag for the floating orb only: it needs click-to-open
+   plus drag-to-move, and -webkit-app-region: drag would swallow the
+   click in the renderer. The panel header uses native OS dragging via
+   -webkit-app-region: drag in CSS (v0.3.4) because manual IPC dragging
+   made the window grow on Windows with display scaling above 100%.
+   A plain orb click still works: movement under the threshold is a
+   click; past it, it's a drag and the click is suppressed. Native
+   image drag is disabled in CSS/HTML so the cursor never shows
+   not-allowed. */
 function makeDraggable(el, { onClick = null, ignore = null } = {}) {
   let startX = 0, startY = 0, lastX = 0, lastY = 0, dragging = false, moved = false;
   el.addEventListener('pointerdown', (e) => {
@@ -674,7 +689,6 @@ function makeDraggable(el, { onClick = null, ignore = null } = {}) {
   el.addEventListener('dragstart', (e) => e.preventDefault());
 }
 makeDraggable($('orb'), { onClick: () => setCollapsed(false) });
-makeDraggable(document.querySelector('.header'), { ignore: 'button, select, input, a, label' });
 
 /* Saved conversations UI (v0.3.2) */
 function formatChatDate(ts) {
@@ -767,7 +781,6 @@ function syncChatControls() {
   sendBtn.disabled = sending;
   $('newChatBtn').disabled = sending;
   $('chatsToggle').disabled = sending;
-  document.querySelectorAll('.quick-actions button').forEach((b) => { b.disabled = sending; });
   if (sending) setChatsPanelOpen(false);
 }
 

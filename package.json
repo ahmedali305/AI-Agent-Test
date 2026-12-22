@@ -9,9 +9,9 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder",
-    "test": "node tests/brains.test.js && node tests/chats.test.js && node tests/search.test.js && node tests/library.test.js"
+    "test": "node tests/brains.test.js && node tests/chats.test.js && node tests/search.test.js && node tests/library.test.js && node tests/code-agent.test.js"
   },
-  "version": "0.3.2",
+  "version": "0.4.3",
   "author": "Ahmed Ali",
   "license": "MIT",
   "build": {
