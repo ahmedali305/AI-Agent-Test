@@ -1228,3 +1228,32 @@ body.split-dragging iframe,body.split-dragging webview{pointer-events:none}
    tagline/status so «Nemo · بيفكر» never overlaps that text. */
 .identity p,.net-status{transition:opacity .25s ease}
 body.nemo-working .identity p,body.nemo-working .net-status{opacity:0}
+
+/* v0.8.0 in-app confirm (replaces window.confirm — native modal
+   stole keyboard focus on Windows and killed composer typing). */
+.nemo-confirm-backdrop{position:fixed;inset:0;z-index:12000;display:flex;
+  align-items:center;justify-content:center;padding:20px;
+  background:rgba(8,8,18,.62);backdrop-filter:blur(3px);
+  animation:panel-in .16s ease both}
+.nemo-confirm-card{width:min(340px,92vw);border-radius:20px;padding:20px;
+  background:linear-gradient(160deg,#23203f,#17172b);
+  border:1px solid rgba(167,139,250,.5);
+  box-shadow:0 24px 60px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.07);
+  color:#f2f0ff}
+.nemo-confirm-text{margin:0 0 18px;font-size:15px;line-height:1.65;font-weight:600;
+  white-space:pre-wrap;overflow-wrap:anywhere}
+.nemo-confirm-row{display:flex;gap:10px}
+.nemo-confirm-row button{flex:1;padding:11px 10px;border-radius:999px;cursor:pointer;
+  font:700 14px/1.2 inherit;transition:background .15s,transform .15s,border-color .15s}
+.nemo-confirm-row button:active{transform:scale(.97)}
+.nemo-confirm-row button:focus-visible{outline:2px solid var(--accent-2,#2dd4bf);outline-offset:2px}
+.nemo-confirm-cancel{border:1px solid rgba(255,255,255,.22);
+  background:rgba(255,255,255,.07);color:#eceaff}
+.nemo-confirm-cancel:hover{background:rgba(255,255,255,.14)}
+.nemo-confirm-yes{border:1px solid rgba(124,92,255,.8);
+  background:linear-gradient(135deg,#7c5cff,#2dd4bf);color:#fff}
+.nemo-confirm-yes.danger{border-color:rgba(244,63,94,.8);
+  background:linear-gradient(135deg,#e11d48,#f43f5e)}
+.nemo-confirm-yes:hover{filter:brightness(1.1)}
+
+.nemo-confirm-row button.nemo-confirm-default{outline:2px solid var(--accent-2,#2dd4bf);outline-offset:2px}

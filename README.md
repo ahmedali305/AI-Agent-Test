@@ -1,5 +1,19 @@
 # Nemo AI — مساعدك الشخصي العائم
 
+## v0.8.0 — Composer typing after deleting chats (critical fix)
+
+Deleting old chats no longer kills typing: the native
+`window.confirm` modal (which steals keyboard focus from the
+frameless transparent window on Windows — mouse works, typing
+dead, even in a New Chat) is replaced everywhere by an in-app
+confirm modal with a safe Cancel default, Tab focus trap, and
+Esc isolation. After delete / New Chat / cancel, the composer is
+hard-refocused (main process refocuses the OS window too, also
+after native dialogs and file-picker cancel). Current chat is
+still kept when old chats are deleted. Update: copy files over
+the existing folder (keep `node_modules` and `.git`), then
+`npm.cmd start`; no install.
+
 ## v0.7.6 — Clear labeled reply actions
 
 Reply actions are no longer mystery icons: every reply shows chic

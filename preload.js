@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('desktop', {
   setWorkPanel: (open, dir) => ipcRenderer.invoke('set-work-panel', open, dir),
   moveWindowBy: (dx, dy) => ipcRenderer.invoke('window-move-by', dx, dy),
   quitApp: () => ipcRenderer.invoke('quit-app'),
+  focusWindow: () => ipcRenderer.invoke('focus-window'),
   readClipboard: () => ipcRenderer.invoke('clipboard-read'),
   writeClipboardText: (text) => ipcRenderer.invoke('clipboard-write-text', text),
   writeClipboardImage: (dataUrl) => ipcRenderer.invoke('clipboard-write-image', dataUrl),

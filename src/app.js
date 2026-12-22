@@ -477,6 +477,101 @@ function revealText(div, fullText) {
    original request (new seed/variation for images, self-verify
    again), replaces the reply in place + history, never duplicates
    the user message. Disabled while generating. */
+/* v0.8.0 (Ahmed, critical): NEVER window.confirm — on Windows the
+   native modal steals keyboard focus from this frameless,
+   transparent, always-on-top window: mouse clicks still work but
+   typing goes nowhere, even after New Chat. In-app modal instead;
+   removed from the DOM on close so it can never block the composer. */
+let activeNemoConfirmFinish = null;
+function nemoConfirm(message, opts = {}) {
+  /* Single instance: a prior confirm resolves false (never orphaned). */
+  if (activeNemoConfirmFinish) activeNemoConfirmFinish(false);
+  return new Promise((resolve) => {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'nemo-confirm-backdrop';
+    backdrop.dir = document.documentElement.dir || 'auto';
+    const card = document.createElement('div');
+    card.className = 'nemo-confirm-card';
+    card.setAttribute('role', 'alertdialog');
+    card.setAttribute('aria-modal', 'true');
+    const text = document.createElement('p');
+    text.className = 'nemo-confirm-text';
+    text.textContent = message;
+    const row = document.createElement('div');
+    row.className = 'nemo-confirm-row';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'nemo-confirm-cancel';
+    cancelBtn.textContent = opts.cancelLabel || t('confirmCancel');
+    const yesBtn = document.createElement('button');
+    yesBtn.type = 'button';
+    yesBtn.className = 'nemo-confirm-yes' + (opts.danger === false ? '' : ' danger');
+    yesBtn.textContent = opts.yesLabel || t('confirmYes');
+    row.append(cancelBtn, yesBtn);
+    card.append(text, row);
+    backdrop.appendChild(card);
+    document.body.appendChild(backdrop);
+    let done = false;
+    const finish = (value) => {
+      if (done) return; done = true;
+      if (activeNemoConfirmFinish === finish) activeNemoConfirmFinish = null;
+      document.removeEventListener('keydown', onKey, true);
+      backdrop.remove();
+      resolve(value);
+    };
+    activeNemoConfirmFinish = finish;
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault(); e.stopImmediatePropagation(); finish(false);
+      } else if (e.key === 'Tab') {
+        /* Focus trap: cycle Cancel/Yes only, never behind the modal. */
+        e.preventDefault(); e.stopImmediatePropagation();
+        const next = document.activeElement === yesBtn ? cancelBtn : yesBtn;
+        next.focus();
+      } else if (e.key === 'Enter' && document.activeElement === yesBtn) {
+        e.preventDefault(); e.stopImmediatePropagation(); finish(true);
+      } else if (e.key === 'Enter' && document.activeElement === cancelBtn) {
+        e.preventDefault(); e.stopImmediatePropagation(); finish(false);
+      }
+      /* Enter anywhere else does nothing: never a destructive default. */
+    };
+    document.addEventListener('keydown', onKey, true);
+    cancelBtn.addEventListener('click', () => finish(false));
+    yesBtn.addEventListener('click', () => finish(true));
+    backdrop.addEventListener('pointerdown', (e) => { if (e.target === backdrop) finish(false); });
+    /* Safe default focus, synchronously + visible ring class. */
+    const first = opts.danger === false ? yesBtn : cancelBtn;
+    first.classList.add('nemo-confirm-default');
+    first.focus();
+  });
+}
+/* Hard guarantee the composer can receive typing: clear menus that
+   could intercept, re-enable, ask main to refocus the OS window +
+   webContents, then focus. Never removes a live confirm backdrop
+   directly (cancels it via its resolver), never steals focus from
+   an open Settings surface. */
+function ensureComposerFocusable(opts = {}) {
+  if (activeNemoConfirmFinish) activeNemoConfirmFinish(false);
+  document.querySelectorAll('.ctx-menu').forEach((el) => el.remove());
+  if (opts.closeMenus !== false) {
+    const menu = $('hamburgerMenu'); if (menu) menu.classList.add('hidden');
+    ['attachMenu', 'newTabMenu'].forEach((id) => { const el = $(id); if (el) el.classList.add('hidden'); });
+  }
+  if (opts.closeDrawer && typeof setChatsPanelOpen === 'function'
+      && document.body.classList.contains('chats-open')) setChatsPanelOpen(false);
+  inputEl.disabled = false;
+  inputEl.readOnly = false;
+  inputEl.removeAttribute('disabled');
+  inputEl.removeAttribute('readonly');
+  let node = inputEl;
+  while (node && node !== document.body) { if (node.inert) node.inert = false; node = node.parentElement; }
+  if (window.desktop && window.desktop.focusWindow) {
+    try { window.desktop.focusWindow(); } catch (_) {}
+  }
+  try { window.focus(); } catch (_) {}
+  const settingsOpen = !$('settings').classList.contains('hidden');
+  if (!settingsOpen) inputEl.focus({ preventScroll: true });
+}
 function showToast(msg) {
   let el = document.getElementById('nemoToast');
   if (!el) { el = document.createElement('div'); el.id = 'nemoToast'; el.className = 'nemo-toast';
@@ -661,7 +756,7 @@ function attachRegenerate(div) {
   divider.setAttribute('role', 'separator');
   menu.appendChild(divider);
   addMenuItem('trash', 'deleteReply', 'deleteReply', async () => {
-    if (!window.confirm(rt('confirmDeleteReply', null, lang))) return;
+    if (!(await nemoConfirm(rt('confirmDeleteReply', null, lang), { yesLabel: rt('confirmYes', null, lang), cancelLabel: rt('confirmCancel', null, lang) }))) { ensureComposerFocusable(); return; }
     const text = replyText();
     const msgs = activeChat && activeChat.messages ? activeChat.messages : [];
     for (let i = msgs.length - 1; i >= 0; i -= 1) {
@@ -676,6 +771,7 @@ function attachRegenerate(div) {
     if (sources && sources.classList.contains('sources')) sources.remove();
     row.remove();
     div.remove();
+    ensureComposerFocusable({ closeMenus: false });
     showToast(rt('deletedReply', null, lang));
   }, 'reply-menu-danger');
 
@@ -3674,8 +3770,9 @@ async function handleCyberLab(intent, text, bubble) {
   setWorkingStatus(bubble, rt('workingScanning'));
   const target = intent.target || 'localhost';
   if (!intent.loopback) { // LAN/public: explicit authorization first
-    const ok = window.confirm('⚠️ ' + target + '\n' + t('cyberAuthConfirm'));
+    const ok = await nemoConfirm('⚠️ ' + target + '\n' + t('cyberAuthConfirm'), { danger: false, yesLabel: t('confirmOk') });
     if (!ok) {
+      ensureComposerFocusable({ closeMenus: false });
       bubble.remove();
       const div = addMessage('🛡️ ' + t('cyberRefuse'), 'assistant');
       attachRegenerate(div);
@@ -4241,6 +4338,18 @@ function autoGrow() {
   inputEl.style.height = `${Math.min(inputEl.scrollHeight, 110)}px`;
 }
 inputEl.addEventListener('input', autoGrow);
+['imageInput', 'importInput'].forEach((id) => {
+  const el = $(id); if (!el) return;
+  el.addEventListener('cancel', () => ensureComposerFocusable({ closeMenus: false }));
+  el.addEventListener('change', () => {
+    if (window.desktop && window.desktop.focusWindow) {
+      try { window.desktop.focusWindow(); } catch (_) {}
+    }
+  });
+});
+$('composer').addEventListener('pointerdown', (e) => {
+  if (e.target === inputEl || e.target === $('composer')) ensureComposerFocusable({ closeMenus: false });
+});
 inputEl.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
@@ -5585,8 +5694,17 @@ function openChat(id) {
 
 function focusComposerSoon() {
   sending = false; syncChatControls();
-  inputEl.disabled = false;
-  setTimeout(() => { inputEl.focus(); }, 60);
+  ensureComposerFocusable({ closeDrawer: true });
+  [60, 200, 450].forEach((ms) => setTimeout(() => {
+    if (document.activeElement === inputEl) return;
+    /* Abort retries if the user already moved on within the window. */
+    if (!$('settings').classList.contains('hidden')) return;
+    if (document.body.classList.contains('chats-open')) return;
+    const menu = $('hamburgerMenu');
+    if (menu && !menu.classList.contains('hidden')) return;
+    if (activeNemoConfirmFinish) return;
+    ensureComposerFocusable();
+  }, ms));
 }
 function startNewChat() {
   if (sending) return;
@@ -5620,7 +5738,7 @@ function deleteSavedChat(id) {
   renderActiveChat();
 }
 
-function deleteAllSavedChats() {
+async function deleteAllSavedChats() {
   if (sending) return;
   /* Ahmed: delete OLD chats only — the current chat stays until he
      finishes, deletes it himself, or leaves it. */
@@ -5628,7 +5746,7 @@ function deleteAllSavedChats() {
     (c) => c.messages.length > 0 && c.id !== activeChat.id);
   if (!saved.length) { focusComposerSoon(); return; }
   const pinned = saved.filter((c) => c.pinned).length;
-  if (!window.confirm(t('deleteAllConfirm', { count: saved.length, pinned }))) return;
+  if (!(await nemoConfirm(t('deleteAllConfirm', { count: saved.length, pinned })))) { ensureComposerFocusable(); return; }
   chatState.chats = chatState.chats.filter((c) => c.id === activeChat.id);
   chatState.activeId = activeChat.id;
   persistChats();
@@ -5766,9 +5884,11 @@ $('addPromptBtn').addEventListener('click', () => {
   $('newPromptText').value = '';
   persistLibrary();
 });
-$('clearMemories').addEventListener('click', () => {
+$('clearMemories').addEventListener('click', async () => {
   if (!memories.length) return;
-  if (!window.confirm(t('clearMemoriesConfirm'))) return;
+  const okClear = await nemoConfirm(t('clearMemoriesConfirm'));
+  const cmBtn = $('clearMemories'); if (cmBtn) cmBtn.focus();
+  if (!okClear) return;
   memories = [];
   persistLibrary();
 });

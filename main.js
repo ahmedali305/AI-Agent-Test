@@ -170,6 +170,19 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
 }
 
+/* v0.8.0 (Ahmed, critical): native dialogs steal keyboard focus
+   from this frameless transparent always-on-top window on Windows
+   (mouse works, typing dead). Refocus OS window + webContents
+   after every native dialog, and on renderer request. */
+function refocusWindow() {
+  if (!win || win.isDestroyed()) return;
+  try { if (win.isMinimized()) win.restore(); } catch (_) {}
+  try { if (win.isVisible()) win.show(); } catch (_) {}
+  try { win.focus(); } catch (_) {}
+  try { win.webContents.focus(); } catch (_) {}
+}
+ipcMain.handle('focus-window', () => { refocusWindow(); return { ok: true }; });
+
 ipcMain.handle('device-status', async () => {
   const cpus = os.cpus();
   let disk = null;
@@ -613,6 +626,7 @@ ipcMain.handle('run-code', async (_e, payload = {}) => {
       type: 'warning', buttons, defaultId: buttons.length - 1,
       cancelId: buttons.length - 1, title: 'Nemo Terminal', message, detail,
     });
+    refocusWindow();
     return choice.response;
   };
   if (plan.local) {
@@ -769,6 +783,7 @@ ipcMain.handle('terminal-input', async (_e, payload = {}) => {
       title: 'Nemo Terminal', message: 'This command can delete or damage files. Run it?',
       detail: line.slice(0, 1000),
     });
+    refocusWindow();
     if (choice.response !== 0) {
       sendTerminalData(String(payload.sessionId), '\r\n[cancelled — destructive command not run]\r\n', 'err');
       return { ok: false, error: 'cancelled by user', destructive: true };
@@ -865,6 +880,7 @@ ipcMain.handle('project-approve-run', async (_e, payload = {}) => {
     title: 'Nemo Project', message: 'Install/run this project?',
     detail: String(payload.command || '') + '\n' + String(payload.dir || ''),
   });
+  refocusWindow();
   return { ok: choice.response === 0 };
 });
 ipcMain.handle('run-shell', async (_e, payload = {}) => {
@@ -876,6 +892,7 @@ ipcMain.handle('run-shell', async (_e, payload = {}) => {
     title: 'Nemo Terminal', message: 'Run this shell command on your device?',
     detail: command,
   });
+  refocusWindow();
   if (choice.response !== 0) return { ok: false, error: 'cancelled by user' };
   const { exec } = require('child_process');
   return new Promise((resolve) => {
@@ -903,6 +920,7 @@ ipcMain.handle('save-image', async (_e, payload = {}) => {
     title: String(payload.title || 'Save image').slice(0, 80),
     defaultPath: path.join(app.getPath('downloads'), safeName),
   });
+  refocusWindow();
   if (canceled || !filePath) return { ok: false, code: 'cancelled' };
   await fs.promises.writeFile(filePath, buffer);
   return { ok: true, filename: path.basename(filePath) };
