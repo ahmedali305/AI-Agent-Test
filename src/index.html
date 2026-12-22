@@ -264,13 +264,27 @@
             <button type="button" id="browserBack" class="browser-nav-btn" data-i18n-aria="browserBack" aria-label="Back">‹</button>
             <button type="button" id="browserForward" class="browser-nav-btn" data-i18n-aria="browserForward" aria-label="Forward">›</button>
             <button type="button" id="browserReload" class="browser-nav-btn" data-i18n-aria="browserReload" aria-label="Reload">↻</button>
-            <span class="address-wrap"><span id="browserLock" class="browser-lock" aria-hidden="true">🔒</span><input id="previewUrl" dir="ltr" placeholder="https://example.com" aria-label="URL" /><button type="button" id="browserStar" class="browser-star" aria-label="Bookmark">☆</button></span>
+            <span class="address-wrap"><span id="browserLock" class="browser-lock" aria-hidden="true">🔒</span><input id="previewUrl" dir="ltr" data-i18n-placeholder="browserAddressPlaceholder" placeholder="ابحث أو اكتب عنوان موقع" aria-label="URL" /><button type="button" id="browserStar" class="browser-star" aria-label="Bookmark">☆</button></span>
             <button type="button" id="browserExternal" class="browser-nav-btn" data-i18n-aria="browserOpenExternal" aria-label="Open externally">↗</button>
           </span>
           <button type="button" id="previewPdfToggle" class="secondary-btn hidden" title="PDF page / text page">📄</button>
           <button type="button" id="previewDownload" class="secondary-btn">⬇</button></div>
         <div id="bookmarksBar" class="bookmarks-bar hidden"></div>
         <div id="browserViews" class="browser-views hidden">
+          <div id="browserStart" class="browser-start hidden">
+            <img class="browser-start-mascot" src="assets/icon.png" alt="" />
+            <h3 id="browserStartTitle"></h3>
+            <form id="browserStartSearch" class="browser-start-search">
+              <input id="browserStartInput" dir="auto" autocomplete="off" spellcheck="false" />
+              <button type="submit" id="browserStartGo" aria-label="Search">⌕</button>
+            </form>
+            <div class="browser-shortcuts">
+              <button type="button" class="browser-shortcut" data-browser-shortcut="https://www.google.com/"><span class="shortcut-mark google">G</span><span>Google</span></button>
+              <button type="button" class="browser-shortcut" data-browser-shortcut="https://www.youtube.com/"><span class="shortcut-mark youtube">▶</span><span>YouTube</span></button>
+              <button type="button" class="browser-shortcut" data-browser-shortcut="https://www.facebook.com/"><span class="shortcut-mark facebook">f</span><span>Facebook</span></button>
+              <button type="button" class="browser-shortcut" data-browser-shortcut="https://github.com/"><span class="shortcut-mark github">GH</span><span>GitHub</span></button>
+            </div>
+          </div>
           <div id="browserError" class="browser-error hidden" role="alert">
             <div class="browser-error-icon" aria-hidden="true">🌐</div>
             <h3 id="browserErrorTitle"></h3>

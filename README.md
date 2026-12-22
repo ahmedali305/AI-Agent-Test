@@ -1,5 +1,27 @@
 # Nemo AI — مساعدك الشخصي العائم
 
+## v0.7.6 — Clear labeled reply actions
+
+Reply actions are no longer mystery icons: every reply shows chic
+icon + word pills — **نسخ / Copy**, **إعادة توليد / Regenerate**
+(circular arrow), **مشاركة / Share**, and **المزيد / More** — with
+localized tooltips in all 11 app languages and labels following
+the reply language/direction. The three-dot More menu contains Share, Listen/Stop, Download
+reply as text, Select reply text, and Delete message (with
+confirmation; removes the bubble and its saved history entry). Share uses the system share
+sheet when available and falls back to copying. While working, an animated
+Nemo-at-a-laptop indicator with “Nemo · status” sits at top center;
+when work stops its animation stops and it fades out. It is
+separate from the in-flow reply bubble, so streaming/reveal text
+only renders in the message list — never in the header/top pill. A new browser tab opens a Nemo start page (search + Google /
+YouTube / Facebook / GitHub shortcuts), never a white
+`about:blank`; words typed in the address bar search Google.
+Links in chat replies and source chips open that exact link in a
+browser tab; the start page is only for an empty new tab.
+Update: copy files
+over the existing folder (keep `node_modules` and `.git`), then
+`npm.cmd start`; no install.
+
 ## v0.7.5 — Universal code runner + code review
 
 - **Any existing language** (149-entry registry): fence-tag or content

@@ -137,4 +137,30 @@ assert.ok(Identity.detectGarble('اسمي نيومى').garbled, 'name variant');
 assert.strictEqual(Identity.sanitizeName('أنا نيومي'), 'أنا نيمو', 'name floor');
 pass('review regressions: hijack/injection/terminal/windows/name');
 
+// v0.7.6 browser start page: never white about:blank
+for (const id of ['browserStart','browserStartSearch','browserStartInput']) {
+  assert.ok(html.includes(`id="${id}"`), id);
+}
+for (const url of ['https://www.google.com/','https://www.youtube.com/','https://www.facebook.com/','https://github.com/']) {
+  assert.ok(html.includes(`data-browser-shortcut="${url}"`), url);
+}
+assert.ok(app.includes("const isStartPage = !url || url === 'about:blank'"), 'blank shows start page');
+assert.ok(app.includes("start.classList.toggle('hidden', !isStartPage"), 'start visibility');
+assert.ok(app.includes("navigateBrowserTab(activeWorkTab(), $('browserStartInput').value)"), 'start search navigates');
+assert.ok(app.includes('btn.dataset.browserShortcut'), 'shortcuts navigate');
+assert.ok(app.includes("'https://www.google.com/search?q=' + encodeURIComponent(raw)"), 'address words search Google');
+assert.ok(css.includes('.browser-start{') && css.includes('.browser-shortcuts{'), 'start page styled');
+for (const lang of I18n.APP_LANGUAGES) {
+  for (const k of ['browserStartTitle','browserSearchPlaceholder','browserAddressPlaceholder']) {
+    assert.ok(I18n.t(lang, k).length > 3, `${lang}.${k}`);
+  }
+}
+pass('browser start page + shortcuts + address search');
+assert.ok(app.includes('appendLinkifiedText') && app.includes("a.className = 'chat-link'"), 'chat links linkified');
+assert.ok(app.includes('openBrowserTab(url); // exact link, never the start page'), 'chat link exact URL');
+assert.ok(app.includes('openBrowserTab(src.url)') && app.includes('openBrowserTab(item.sourceUrl)'), 'source chips internal');
+assert.strictEqual((app.match(/desktop\.openExternal/g) || []).length, 2, 'only browser external button leaves app');
+assert.ok(css.includes('.chat-link{'), 'chat link styled');
+pass('chat/source links open exact URL in browser tab');
+
 console.log(`browser-terminal: ${n} checks passed`);

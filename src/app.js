@@ -285,6 +285,30 @@ function makeImageDownloadButton(dataUrl) {
 /* Rich message text (v0.7.4): fenced code blocks render as LTR
    isolated <pre> even inside Arabic RTL bubbles (Ahmed screenshot:
    code was scrambled by bidi). Inline `code` likewise. */
+function appendLinkifiedText(parent, text) {
+  const re = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"']+|www\.[^\s<>"']+)/gi;
+  let last = 0; let m;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+    let rawUrl = (m[2] || m[3]).replace(/[.,;!?\u061F\u060C]+$/u, '');
+    while (rawUrl.endsWith(')') && (rawUrl.match(/\)/g) || []).length > (rawUrl.match(/\(/g) || []).length) {
+      rawUrl = rawUrl.slice(0, -1);
+    }
+    const trailing = (m[2] || m[3]).slice(rawUrl.length);
+    const url = /^www\./i.test(rawUrl) ? 'https://' + rawUrl : rawUrl;
+    const a = document.createElement('a');
+    a.className = 'chat-link'; a.href = url; a.dir = 'ltr';
+    a.textContent = m[1] || rawUrl; a.title = url;
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      openBrowserTab(url); // exact link, never the start page
+    });
+    parent.appendChild(a);
+    if (trailing) parent.appendChild(document.createTextNode(trailing));
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+}
 function renderRichText(div, text) {
   div.textContent = '';
   const parts = String(text || '').split(/```([^\s`]*)\n?([\s\S]*?)```/gi);
@@ -338,7 +362,7 @@ function renderRichText(div, text) {
           const code = document.createElement('code');
           code.className = 'inline-code'; code.dir = 'ltr'; code.textContent = chunk;
           div.appendChild(code);
-        } else div.appendChild(document.createTextNode(chunk));
+        } else appendLinkifiedText(div, chunk);
       });
     }
   }
@@ -434,6 +458,7 @@ function smoothScrollToBottom() {
   });
 }
 function revealText(div, fullText) {
+  convertWorkingBubbleToReply(div);
   return new Promise((resolve) => {
     const words = String(fullText).split(/(\s+)/);
     if (reducedMotion.matches || words.length < 8) { div.textContent = fullText; resolve(); return; }
@@ -474,70 +499,212 @@ async function copyPlainText(text) {
     ta.remove(); return ok;
   }
 }
+const REPLY_ACTION_ICONS = {
+  copy: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"/></svg>',
+  regen: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 3v5h-5"/></svg>',
+  share: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4"/><path d="m7 8 5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>',
+  more: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.7" fill="currentColor" stroke="none"/></svg>',
+  listen: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h4l5 4V6l-5 4H4Z"/><path d="M16 9a4 4 0 0 1 0 6"/><path d="M18.5 6.5a8 8 0 0 1 0 11"/></svg>',
+  stop: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>',
+  download: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg>',
+  select: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14"/><path d="M5 12h10"/><path d="M5 19h14"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="m6.5 7 1 13h9l1-13"/><path d="M10 11v6M14 11v6"/></svg>',
+};
+function makeReplyAction(icon, label, tooltip, className = '') {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = `reply-action-btn ${className}`.trim();
+  btn.title = tooltip;
+  btn.setAttribute('aria-label', tooltip);
+  const iconEl = document.createElement('span');
+  iconEl.className = 'reply-action-icon';
+  iconEl.innerHTML = REPLY_ACTION_ICONS[icon] || '';
+  const labelEl = document.createElement('span');
+  labelEl.className = 'reply-action-label';
+  labelEl.textContent = label;
+  btn.append(iconEl, labelEl);
+  return btn;
+}
 function attachRegenerate(div) {
   if (!div || div.dataset.regen) return;
   div.dataset.regen = '1';
   const ctx = lastSendCtx ? { ...lastSendCtx } : null;
-  const row = document.createElement('div'); row.className = 'regen-row';
-  /* 📋 Copy (Ahmed live: couldn't copy reply text) beside ↻. */
-  const copyBtn = document.createElement('button');
-  copyBtn.type = 'button'; copyBtn.className = 'regen-btn copy-btn'; copyBtn.textContent = '📋';
-  copyBtn.title = rt('copyReply'); copyBtn.setAttribute('aria-label', rt('copyReply'));
+  const lang = div.lang || currentReplyLang;
+  const row = document.createElement('div');
+  row.className = 'regen-row reply-actions';
+  row.dir = Lang.dirFor(lang);
+  const replyText = () => (div.innerText || div.textContent || '').trim();
+
+  /* Clear labeled actions (v0.7.6, Ahmed): icon + word, never a
+     mystery glyph. Labels/tooltips follow the reply language. */
+  const copyBtn = makeReplyAction('copy', rt('replyCopy', null, lang),
+    rt('copyReply', null, lang), 'copy-btn');
   copyBtn.addEventListener('click', async () => {
-    const text = (div.innerText || div.textContent || '').trim();
-    if (await copyPlainText(text)) showToast(rt('copiedToast'));
+    if (await copyPlainText(replyText())) showToast(rt('copiedToast', null, lang));
   });
   row.appendChild(copyBtn);
-  const speakBtn = document.createElement('button');
-  speakBtn.type = 'button'; speakBtn.className = 'regen-btn speak-btn'; speakBtn.textContent = '🔊';
-  speakBtn.title = rt('speakReply'); speakBtn.setAttribute('aria-label', rt('speakReply'));
-  speakBtn.addEventListener('click', () => {
-    if (Tts.isSpeaking()) { Tts.stop(); speakBtn.textContent = '🔊'; return; }
-    const st = loadSettings();
-    speakBtn.textContent = '⏹';
-    Tts.speak((div.innerText || div.textContent || '').trim(),
-      { lang: div.lang || currentReplyLang, rate: st.voiceSpeed, voiceURI: st.voiceChoice || undefined,
-        onEnd: () => { speakBtn.textContent = '🔊'; },
-        onError: () => { speakBtn.textContent = '🔊'; } })
-      .catch(() => { speakBtn.textContent = '🔊'; });
-  });
-  row.appendChild(speakBtn);
-  if (loadSettings().voiceReply === 'on' && !div.dataset.autoSpoken) {
-    div.dataset.autoSpoken = '1';
-    const st = loadSettings();
-    Tts.speak((div.innerText || div.textContent || '').trim(),
-      { lang: div.lang || currentReplyLang, rate: st.voiceSpeed, voiceURI: st.voiceChoice || undefined }).catch(() => {});
-  }
-  if (!ctx) { div.after(row); return; }
-  const btn = document.createElement('button');
-  btn.type = 'button'; btn.className = 'regen-btn'; btn.textContent = '↻';
-  btn.title = t('regenerate'); btn.setAttribute('aria-label', t('regenerate'));
-  btn.addEventListener('click', async () => {
-    if (sending) return;
-    btn.disabled = true;
-    // drop the replaced assistant reply from history + DOM
-    const msgs = activeChat.messages;
-    const clickedText = (div.textContent || '').trim();
-    let removed = false;
-    for (let i = msgs.length - 1; i >= 0; i -= 1) {
-      if (msgs[i].role === 'assistant' && clickedText
-          && (msgs[i].text || '').includes(clickedText.slice(0, 60))) {
-        msgs.splice(i, 1); removed = true; break;
-      }
-    }
-    if (!removed) {
+
+  let regenBtn = null;
+  if (ctx) {
+    regenBtn = makeReplyAction('regen', rt('regenerate', null, lang),
+      rt('regenerate', null, lang), 'regen-action-btn');
+    regenBtn.addEventListener('click', async () => {
+      if (sending) return;
+      regenBtn.disabled = true;
+      const msgs = activeChat.messages;
+      const clickedText = (div.textContent || '').trim();
+      let removed = false;
       for (let i = msgs.length - 1; i >= 0; i -= 1) {
-        if (msgs[i].role === 'assistant') { msgs.splice(i, 1); break; }
+        if (msgs[i].role === 'assistant' && clickedText
+            && (msgs[i].text || '').includes(clickedText.slice(0, 60))) {
+          msgs.splice(i, 1); removed = true; break;
+        }
+      }
+      if (!removed) {
+        for (let i = msgs.length - 1; i >= 0; i -= 1) {
+          if (msgs[i].role === 'assistant') { msgs.splice(i, 1); break; }
+        }
+      }
+      persistChats();
+      row.remove(); div.remove();
+      ctx.webIndex = (ctx.webIndex || 0) + 1;
+      ctx.previousReply = clickedText;
+      ctx.regenCount = (ctx.regenCount || 0) + 1;
+      await handleSend(ctx.text, ctx);
+    });
+    row.appendChild(regenBtn);
+  }
+
+  const shareBtn = makeReplyAction('share', rt('replyShare', null, lang),
+    rt('shareReply', null, lang), 'share-btn');
+  const shareReply = async () => {
+    const text = replyText();
+    if (navigator.share) {
+      try { await navigator.share({ text }); return; } catch (err) { if (err && err.name === 'AbortError') return; }
+    }
+    if (text && await copyPlainText(text)) showToast(rt('copiedToast', null, lang));
+  };
+  shareBtn.addEventListener('click', shareReply);
+  row.appendChild(shareBtn);
+
+  const moreWrap = document.createElement('span');
+  moreWrap.className = 'reply-more-wrap';
+  const moreBtn = makeReplyAction('more', rt('replyMore', null, lang),
+    rt('moreReply', null, lang), 'more-btn');
+  moreBtn.setAttribute('aria-haspopup', 'menu');
+  moreBtn.setAttribute('aria-expanded', 'false');
+  const menu = document.createElement('div');
+  menu.className = 'reply-more-menu hidden';
+  menu.setAttribute('role', 'menu');
+  menu.dir = Lang.dirFor(lang);
+
+  const closeMenu = () => {
+    menu.classList.add('hidden');
+    moreBtn.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', outsideMenu, true);
+    document.removeEventListener('keydown', menuKeys, true);
+  };
+  const outsideMenu = (event) => {
+    if (!moreWrap.contains(event.target)) closeMenu();
+  };
+  const menuKeys = (event) => {
+    if (event.key === 'Escape') { closeMenu(); moreBtn.focus(); }
+  };
+  const addMenuItem = (icon, labelKey, tooltipKey, action, extraClass = '') => {
+    const item = makeReplyAction(icon, rt(labelKey, null, lang),
+      rt(tooltipKey || labelKey, null, lang), `reply-menu-item ${extraClass}`.trim());
+    item.setAttribute('role', 'menuitem');
+    item.addEventListener('click', async () => { closeMenu(); await action(item); });
+    menu.appendChild(item);
+    return item;
+  };
+
+  /* Three-dot menu (Ahmed): Share + Delete message + more actions. */
+  addMenuItem('share', 'replyShare', 'shareReply', shareReply);
+  let listenItem;
+  const setListenState = (speaking) => {
+    if (!listenItem) return;
+    listenItem.querySelector('.reply-action-icon').innerHTML =
+      REPLY_ACTION_ICONS[speaking ? 'stop' : 'listen'];
+    listenItem.querySelector('.reply-action-label').textContent =
+      rt(speaking ? 'replyStop' : 'replyListen', null, lang);
+    const tooltip = rt(speaking ? 'stopSpeaking' : 'speakReply', null, lang);
+    listenItem.title = tooltip;
+    listenItem.setAttribute('aria-label', tooltip);
+  };
+  listenItem = addMenuItem('listen', 'replyListen', 'speakReply', async () => {
+    if (Tts.isSpeaking()) { Tts.stop(); setListenState(false); return; }
+    const st = loadSettings();
+    setListenState(true);
+    try {
+      await Tts.speak(replyText(), {
+        lang, rate: st.voiceSpeed, voiceURI: st.voiceChoice || undefined,
+        onEnd: () => setListenState(false),
+        onError: () => setListenState(false),
+      });
+    } catch (_) { setListenState(false); }
+  });
+  addMenuItem('download', 'downloadReply', 'downloadReply', async () => {
+    downloadBlob(new Blob([replyText()], { type: 'text/plain;charset=utf-8' }),
+      'text/plain', 'nemo-reply', 'nemo-reply.txt');
+  });
+  addMenuItem('select', 'selectReply', 'selectReply', async () => {
+    const range = document.createRange();
+    range.selectNodeContents(div);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+
+  const divider = document.createElement('div');
+  divider.className = 'reply-menu-divider';
+  divider.setAttribute('role', 'separator');
+  menu.appendChild(divider);
+  addMenuItem('trash', 'deleteReply', 'deleteReply', async () => {
+    if (!window.confirm(rt('confirmDeleteReply', null, lang))) return;
+    const text = replyText();
+    const msgs = activeChat && activeChat.messages ? activeChat.messages : [];
+    for (let i = msgs.length - 1; i >= 0; i -= 1) {
+      if (msgs[i].role === 'assistant' && text
+          && (msgs[i].text || '').includes(text.slice(0, 60))) {
+        msgs.splice(i, 1);
+        break;
       }
     }
     persistChats();
-    row.remove(); div.remove();
-    ctx.webIndex = (ctx.webIndex || 0) + 1; // ↻ on web image = next result
-    ctx.previousReply = clickedText; // similarity + variation check
-    ctx.regenCount = (ctx.regenCount || 0) + 1;
-    await handleSend(ctx.text, ctx);
+    const sources = row.nextElementSibling;
+    if (sources && sources.classList.contains('sources')) sources.remove();
+    row.remove();
+    div.remove();
+    showToast(rt('deletedReply', null, lang));
+  }, 'reply-menu-danger');
+
+  moreBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const opening = menu.classList.contains('hidden');
+    document.querySelectorAll('.reply-more-menu:not(.hidden)').forEach((other) => {
+      if (other !== menu) other.classList.add('hidden');
+    });
+    if (!opening) { closeMenu(); return; }
+    setListenState(Tts.isSpeaking());
+    menu.classList.remove('hidden', 'open-down');
+    const listTop = messagesEl ? messagesEl.getBoundingClientRect().top : 0;
+    if (menu.getBoundingClientRect().top < listTop + 8) menu.classList.add('open-down');
+    moreBtn.setAttribute('aria-expanded', 'true');
+    document.addEventListener('pointerdown', outsideMenu, true);
+    document.addEventListener('keydown', menuKeys, true);
+    const first = menu.querySelector('button');
+    if (first) first.focus();
   });
-  row.appendChild(btn);
+  moreWrap.append(moreBtn, menu);
+  row.appendChild(moreWrap);
+
+  if (loadSettings().voiceReply === 'on' && !div.dataset.autoSpoken) {
+    div.dataset.autoSpoken = '1';
+    const st = loadSettings();
+    Tts.speak(replyText(), { lang, rate: st.voiceSpeed,
+      voiceURI: st.voiceChoice || undefined }).catch(() => {});
+  }
   div.after(row);
 }
 
@@ -568,6 +735,7 @@ function attachRunCode(div, text) {
 }
 
 function finalizeAssistant(div, text, meta = null, lang = null) {
+  convertWorkingBubbleToReply(div);
   div.classList.remove('typing', 'streaming');
   renderRichText(div, text);
   const l = lang || currentReplyLang;
@@ -626,8 +794,7 @@ function renderSources(sources, confidenceLevel, lang = null) {
        otherwise it stays in the tooltip so chips stay compact
        enough to float side by side. */
     btn.addEventListener('click', () => {
-      if (window.desktop && window.desktop.openExternal) window.desktop.openExternal(src.url);
-      else window.open(src.url, '_blank', 'noopener');
+      openBrowserTab(src.url);
     });
     row.appendChild(btn);
   });
@@ -1110,8 +1277,7 @@ async function handleImageTool(intent, text, image, bubble, agent, images = [], 
       chip.textContent = rt('webImageSource', { site: item.site, license: item.license });
       chip.title = item.sourceUrl;
       chip.addEventListener('click', () => {
-        if (window.desktop && window.desktop.openExternal) window.desktop.openExternal(item.sourceUrl);
-        else window.open(item.sourceUrl, '_blank', 'noopener');
+        openBrowserTab(item.sourceUrl);
       });
       row.appendChild(chip);
       div.after(row);
@@ -1890,8 +2056,7 @@ async function handleVideoTool(intent, text, bubble, agent, ctx) {
       chip.textContent = rt('webImageSource', { site: item.site, license: item.license });
       chip.title = item.sourceUrl;
       chip.addEventListener('click', () => {
-        if (window.desktop && window.desktop.openExternal) window.desktop.openExternal(item.sourceUrl);
-        else window.open(item.sourceUrl, '_blank', 'noopener');
+        openBrowserTab(item.sourceUrl);
       });
       row.appendChild(chip);
       div.after(row);
@@ -2503,7 +2668,20 @@ function updateBrowserChrome() {
   $('browserReload').classList.toggle('loading', Boolean(tab.loading));
   $('browserReload').textContent = tab.loading ? '↻' : '↻';
   const url = tab.url || '';
-  if (document.activeElement !== $('previewUrl')) $('previewUrl').value = url;
+  const isStartPage = !url || url === 'about:blank';
+  const start = $('browserStart');
+  if (start) {
+    start.classList.toggle('hidden', !isStartPage || Boolean(tab.error));
+    $('browserStartTitle').textContent = t('browserStartTitle');
+    $('browserStartInput').placeholder = t('browserSearchPlaceholder');
+    $('browserStartInput').dir = I18n.dirFor(appLang);
+    $('browserStartGo').setAttribute('aria-label', t('browserSearchPlaceholder'));
+  }
+  $('previewUrl').placeholder = t('browserAddressPlaceholder');
+  $('previewUrl').dir = $('previewUrl').value ? 'ltr' : I18n.dirFor(appLang);
+  if (document.activeElement !== $('previewUrl')) {
+    $('previewUrl').value = isStartPage ? '' : url;
+  }
   $('browserLock').textContent = url.startsWith('https://') ? '🔒' : '🌐';
   const starred = bookmarks.some((b) => b.url === url);
   $('browserStar').textContent = starred ? '★' : '☆';
@@ -2611,6 +2789,7 @@ function openBrowserTab(url) {
   tab.browser = true;
   setWorkPanelOpen(true);
   if (url) navigateBrowserTab(tab, url);
+  else { tab.url = ''; tab.title = t('newBrowser'); showBrowserTab(tab); renderWorkTabs(); }
   return tab;
 }
 
@@ -2975,6 +3154,16 @@ if ($('workPanelBtn')) {
     });
     urlBar.addEventListener('focus', () => urlBar.select());
   }
+  const startSearch = $('browserStartSearch');
+  if (startSearch) {
+    startSearch.addEventListener('submit', (e) => {
+      e.preventDefault();
+      navigateBrowserTab(activeWorkTab(), $('browserStartInput').value);
+    });
+  }
+  document.querySelectorAll('[data-browser-shortcut]').forEach((btn) => {
+    btn.addEventListener('click', () => navigateBrowserTab(activeWorkTab(), btn.dataset.browserShortcut));
+  });
   $('browserBack').addEventListener('click', () => {
     const tab = activeWorkTab();
     if (tab && tab.webview && tab.webviewReady && tab.webview.canGoBack()) tab.webview.goBack();
@@ -3094,8 +3283,7 @@ async function handleBookSearch(intent, bubble) {
     chip.type = 'button'; chip.className = 'source-chip';
     chip.textContent = b.source;
     chip.addEventListener('click', () => {
-      if (window.desktop && window.desktop.openExternal) window.desktop.openExternal(b.download || b.url);
-      else window.open(b.download || b.url, '_blank', 'noopener');
+      openBrowserTab(b.download || b.url);
     });
     row.appendChild(chip);
   }
@@ -3134,8 +3322,7 @@ async function handleDrugInfo(intent, bubble, agent) {
     const chip = document.createElement('button');
     chip.type = 'button'; chip.className = 'source-chip'; chip.textContent = label;
     chip.addEventListener('click', () => {
-      if (window.desktop && window.desktop.openExternal) window.desktop.openExternal(url);
-      else window.open(url, '_blank', 'noopener');
+      openBrowserTab(url);
     });
     row.appendChild(chip);
   }
@@ -3517,32 +3704,84 @@ async function handleCyberLab(intent, text, bubble) {
   attachRegenerate(div);
 }
 
-/* Mascot working indicator (v0.7.4): animated Nemo + status pill
-   naming the actual action, in the reply language. */
+/* Mascot working indicator (v0.7.6, Ahmed): Nemo sitting at a
+   laptop, animated and prominent at top center like Muse, with
+   the actual status text underneath. It is a SEPARATE overlay —
+   the reply/streaming text itself only ever renders in the
+   assistant bubble inside the message list, never in the header. */
+function removeWorkingOverlay(immediate = false) {
+  const overlay = document.getElementById('nemoWorkingOverlay');
+  if (!overlay) return;
+  if (immediate || overlay.classList.contains('leaving')) {
+    if (!immediate) return;
+    overlay.remove();
+    return;
+  }
+  /* Work stopped: animation stops first, then it fades out and
+     disappears (Ahmed) instead of vanishing abruptly. */
+  overlay.classList.add('leaving');
+  overlay.setAttribute('aria-hidden', 'true');
+  setTimeout(() => overlay.remove(), 340);
+}
 function makeWorkingBubble(lang) {
   const hint = $('emptyHint'); if (hint) hint.remove();
-  const div = document.createElement('div');
-  div.className = 'msg msg-assistant working-bubble typing';
-  div.dir = Lang.dirFor(lang || currentReplyLang);
+  removeWorkingOverlay(true);
+  const overlay = document.createElement('div');
+  overlay.id = 'nemoWorkingOverlay';
+  overlay.className = 'working-overlay';
+  overlay.dir = Lang.dirFor(lang || currentReplyLang);
+  overlay.setAttribute('role', 'status');
+  overlay.setAttribute('aria-live', 'polite');
+  const scene = document.createElement('div');
+  scene.className = 'working-scene';
+  scene.setAttribute('aria-hidden', 'true');
   const img = document.createElement('img');
   img.className = 'working-mascot'; img.src = 'assets/icon.png'; img.alt = '';
+  const laptop = document.createElement('div');
+  laptop.className = 'working-laptop';
+  laptop.innerHTML = '<span class="working-laptop-screen"></span>'
+    + '<span class="working-laptop-base"></span>';
+  scene.append(img, laptop);
   const pill = document.createElement('span');
   pill.className = 'working-pill';
-  pill.textContent = rt('workingThinking', null, lang);
+  pill.textContent = `\u2066Nemo\u2069 · ${rt('workingThinking', null, lang)}`;
   const dots = document.createElement('span');
   dots.className = 'working-dots'; dots.setAttribute('aria-hidden', 'true');
   dots.innerHTML = '<i></i><i></i><i></i>';
-  div.append(img, pill, dots);
+  overlay.append(scene, pill, dots);
+  document.body.appendChild(overlay);
+
+  const div = document.createElement('div');
+  div.className = 'msg msg-assistant working-bubble typing';
+  div.dir = Lang.dirFor(lang || currentReplyLang);
+  div.setAttribute('aria-label', rt('workingThinking', null, lang));
+  const bubbleDots = document.createElement('span');
+  bubbleDots.className = 'working-dots'; bubbleDots.setAttribute('aria-hidden', 'true');
+  bubbleDots.innerHTML = '<i></i><i></i><i></i>';
+  div.appendChild(bubbleDots);
   messagesEl.appendChild(div);
   smoothScrollToBottom();
   return div;
 }
 function setWorkingStatus(bubble, text) {
-  if (!bubble) return;
-  const pill = bubble.querySelector('.working-pill');
-  if (pill) pill.textContent = text;
-  else bubble.textContent = text;
+  const overlay = document.getElementById('nemoWorkingOverlay');
+  const pill = overlay ? overlay.querySelector('.working-pill') : null;
+  /* Status text lives only under the mascot. Once streaming has
+     converted the bubble into the reply, never overwrite it. */
+  if (pill) pill.textContent = `\u2066Nemo\u2069 · ${text}`;
+  if (bubble && bubble.classList.contains('working-bubble')) {
+    bubble.setAttribute('aria-label', text);
+  }
   smoothScrollToBottom();
+}
+function convertWorkingBubbleToReply(div) {
+  removeWorkingOverlay();
+  if (!div || !div.classList.contains('working-bubble')) return div;
+  div.classList.remove('working-bubble', 'typing');
+  div.querySelectorAll('.working-mascot, .working-pill, .working-dots')
+    .forEach((el) => el.remove());
+  if (div.parentElement !== messagesEl) messagesEl.appendChild(div);
+  return div;
 }
 
 async function handleSend(userText, regenCtx = null) {
@@ -3584,6 +3823,7 @@ async function handleSend(userText, regenCtx = null) {
   }
   const bubble = makeWorkingBubble(replyLang);
   const onToken = (soFar) => {
+    convertWorkingBubbleToReply(bubble);
     bubble.classList.remove('typing');
     bubble.classList.add('streaming');
     bubble.textContent = soFar;
@@ -3654,38 +3894,38 @@ async function handleSend(userText, regenCtx = null) {
     try {
       if (docEntry && !otherEntries.length) await handleDocument(docEntry.parsed, text, bubble, agent);
       else await handleAttachments([...(docEntry ? [docEntry] : []), ...otherEntries], text, bubble, agent);
-    } finally { sending = false; syncChatControls(); }
+    } finally { removeWorkingOverlay(); sending = false; syncChatControls(); }
     return;
   }
   if (!image && !videos.length
       && Experts.wantsDeepResearch(text)) {
     try { await handleDeepResearch(text, bubble, agent); }
-    finally { sending = false; syncChatControls(); }
+    finally { removeWorkingOverlay(); sending = false; syncChatControls(); }
     return;
   }
   const cyberIntent = !image && !videos.length && !Intent.isHowToChat(text) ? Experts.parseCyberLabIntent(text) : null;
   if (cyberIntent && cyberIntent.target) {
     try { await handleCyberLab(cyberIntent, text, bubble); }
-    finally { sending = false; syncChatControls(); }
+    finally { removeWorkingOverlay(); sending = false; syncChatControls(); }
     return;
   }
   if (!image && !videos.length && CodeReview
       && (CodeReview.wantsClean(text) || CodeReview.wantsReview(text))
       && lastCodeBlocks(text).length) {
     try { await handleCodeReviewIntent(text, bubble, CodeReview.wantsClean(text)); }
-    finally { sending = false; syncChatControls(); }
+    finally { removeWorkingOverlay(); sending = false; syncChatControls(); }
     return;
   }
   const projectIntent = !image && !videos.length && !Intent.isHowToChat(text)
     ? Projects.parseProjectIntent(text) : null;
   if (projectIntent) {
     try { await handleProjectBuild(projectIntent, text, bubble, agent); }
-    finally { sending = false; syncChatControls(); }
+    finally { removeWorkingOverlay(); sending = false; syncChatControls(); }
     return;
   }
   if (!image && !videos.length && Experts.wantsRun(text) && !Intent.isHowToChat(text)) {
     try { await handleRunCodeIntent(text, bubble); }
-    finally { sending = false; syncChatControls(); }
+    finally { removeWorkingOverlay(); sending = false; syncChatControls(); }
     return;
   }
   const simIntent = !image && !videos.length ? Simulations.parseSimIntent(text) : null;
@@ -3703,20 +3943,20 @@ async function handleSend(userText, regenCtx = null) {
   const drugIntent = !image && !videos.length ? Encyclopedia.parseDrugIntent(text) : null;
   if (drugIntent) {
     try { await handleDrugInfo(drugIntent, bubble, agent); }
-    finally { sending = false; syncChatControls(); }
+    finally { removeWorkingOverlay(); sending = false; syncChatControls(); }
     return;
   }
   const bookIntent = !image && !videos.length ? Encyclopedia.parseBookIntent(text) : null;
   if (bookIntent) {
     try { await handleBookSearch(bookIntent, bubble); }
-    finally { sending = false; syncChatControls(); }
+    finally { removeWorkingOverlay(); sending = false; syncChatControls(); }
     return;
   }
   const createFileIntent = !image && !videos.length
     ? FileMaker.parseCreateFileIntent(text) : null;
   if (createFileIntent) {
     try { await handleCreateFile(createFileIntent, text, bubble, agent); }
-    finally { sending = false; syncChatControls(); }
+    finally { removeWorkingOverlay(); sending = false; syncChatControls(); }
     return;
   }
   const curr = Encyclopedia.detectCurriculum(text);
@@ -3985,6 +4225,7 @@ async function handleSend(userText, regenCtx = null) {
       addMessage(rt('allBrainsFailed', { error: brainErrorText(err) }), 'assistant');
     }
   } finally {
+    removeWorkingOverlay();
     sending = false;
     syncChatControls();
     inputEl.focus();
