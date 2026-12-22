@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('desktop', {
   deviceStatus: () => ipcRenderer.invoke('device-status'),
   fetchGeneratedImage: (url) => ipcRenderer.invoke('fetch-generated-image', url),
   setCollapsed: (collapsed) => ipcRenderer.invoke('set-collapsed', collapsed),
+  setWorkPanel: (open, dir) => ipcRenderer.invoke('set-work-panel', open, dir),
   moveWindowBy: (dx, dy) => ipcRenderer.invoke('window-move-by', dx, dy),
   quitApp: () => ipcRenderer.invoke('quit-app'),
   readClipboard: () => ipcRenderer.invoke('clipboard-read'),

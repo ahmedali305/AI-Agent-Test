@@ -1,5 +1,16 @@
 # Nemo AI — مساعدك الشخصي العائم
 
+## v0.7.3 — Terminal/Preview side page
+The square panel icon beside «محادثة جديدة» / New Chat opens the
+Terminal + Preview as a split-screen side page: the app window widens
+(chat + panel), direction-aware in RTL/LTR, auto-opens for code runs,
+file previews and simulations, and closing restores the chat width.
+It no longer sits in the composer beside the microphone. Inside,
+Chrome-like tabs: each terminal/browser/file/simulation opens as its
+own tab beside the others, with close, drag-reorder, active state and
+a + menu (new terminal / new browser). The paperclip opens a
+ملف/صورة/فيديو/صوت menu, then a picker filtered to that type.
+
 مساعد AI شخصي يعيش على اللابتوب: أفاتار عائم على جنب الشاشة فوق أي برنامج، تدوس عليه وتكلمه كتابة أو بالمايك، ترفع له صور، وتسأله عن حالة جهازك، ويرد عليك بنفس لغتك — عربي، إنجليزي، فرنساوي، إسباني، ألماني، أو أي لغة.
 
 وراه نظام Multi-Agent: مدير (Orchestrator) بينشئ Agent متخصص لكل مهمة (جهاز، كود، دراسة، بحث...)، فالعدد مش ثابت.

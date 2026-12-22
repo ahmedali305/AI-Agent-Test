@@ -162,6 +162,7 @@
 
     <section class="chats-bar" data-i18n-aria="chatsBarLabel" aria-label="المحادثات">
       <button type="button" id="newChatBtn" class="new-chat-btn" data-i18n="newChat" data-i18n-title="newChatTitle" title="افتح محادثة جديدة">+ محادثة جديدة</button>
+      <button type="button" id="workPanelBtn" class="work-toggle" aria-expanded="false" aria-controls="workPanel" data-i18n-title="workPanel" data-i18n-aria="workPanel" title="التيرمنال والمعاينة" aria-label="التيرمنال والمعاينة"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15.5 4v16"/></svg></button>
       <button type="button" id="chatsToggle" class="chats-toggle" aria-expanded="false" data-i18n-title="chatsSaved" title="المحادثات المحفوظة">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
         <span data-i18n="chats">المحادثات</span><span id="chatsCount" class="chats-count">0</span>
@@ -208,10 +209,33 @@
       <button type="button" id="micCancelBtn" class="mic-ctl mic-ctl-cancel hidden" data-i18n-title="micCancelTitle" data-i18n-aria="micCancelLabel" title="إلغاء التسجيل (Esc)" aria-label="إلغاء التسجيل"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
 
-    <section id="workPanel" class="work-panel hidden">
+    <div id="attachChips" class="attach-chips hidden"></div>
+    <form id="composer" class="composer">
+      <button type="button" id="micBtn" class="round-btn" data-i18n-title="micSpeak" data-i18n-aria="micSpeak" title="اتكلم بالمايك" aria-label="اتكلم بالمايك" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></button>
+      <span class="attach-wrap">
+        <button type="button" id="attachBtn" class="round-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="attachMenu" data-i18n-title="uploadDoc" data-i18n-aria="uploadDoc" title="ارفع أي ملف 📎" aria-label="ارفع أي ملف"><span class="paperclip-icon" aria-hidden="true">📎</span></button>
+        <span id="attachMenu" class="attach-menu hidden" role="menu">
+          <button type="button" role="menuitem" data-attach-type="file"><span aria-hidden="true">📄</span><span data-i18n="attachFile">ملف</span></button>
+          <button type="button" role="menuitem" data-attach-type="image"><span aria-hidden="true">🖼️</span><span data-i18n="attachImage">صورة</span></button>
+          <button type="button" role="menuitem" data-attach-type="video"><span aria-hidden="true">🎬</span><span data-i18n="attachVideo">فيديو</span></button>
+          <button type="button" role="menuitem" data-attach-type="audio"><span aria-hidden="true">🎵</span><span data-i18n="attachAudio">صوت</span></button>
+        </span>
+        <input id="imageInput" type="file" accept="*/*" multiple hidden />
+      </span>
+      <textarea id="input" rows="1" data-i18n-placeholder="composerPlaceholder" placeholder="اسألني أي حاجة…"></textarea>
+      <button type="submit" id="sendBtn" class="send-btn" data-i18n-aria="send" aria-label="ابعت">↑</button>
+    </form>
+    </div>
+    <aside id="workPanel" class="work-panel" aria-hidden="true" inert>
       <div class="work-tabs">
-        <button type="button" id="tabTerminal" class="work-tab active">💻 Terminal</button>
-        <button type="button" id="tabPreview" class="work-tab">🌐 Preview</button>
+        <div id="workTabs" class="work-tabs-list" role="tablist"></div>
+        <span class="new-tab-wrap">
+          <button type="button" id="newWorkTab" class="work-tab new-tab-btn" aria-haspopup="menu" aria-expanded="false" aria-label="+">+</button>
+          <span id="newTabMenu" class="attach-menu new-tab-menu hidden" role="menu">
+            <button type="button" role="menuitem" data-new-tab="terminal"><span aria-hidden="true">💻</span><span data-i18n="newTerminal">تيرمنال جديد</span></button>
+            <button type="button" role="menuitem" data-new-tab="preview"><span aria-hidden="true">🌐</span><span data-i18n="newBrowser">متصفح جديد</span></button>
+          </span>
+        </span>
         <button type="button" id="closeWorkPanel" class="work-tab work-close" aria-label="×">×</button>
       </div>
       <div id="terminalPane" class="terminal-pane">
@@ -227,26 +251,14 @@
         </div>
       </div>
       <div id="previewPane" class="preview-pane hidden">
-        <div class="preview-bar"><span id="previewName" dir="ltr">preview</span>
+        <div class="preview-bar"><span id="previewName" dir="ltr">preview</span><input id="previewUrl" class="hidden" dir="ltr" placeholder="https://example.com" aria-label="URL" />
           <button type="button" id="previewPdfToggle" class="secondary-btn hidden" title="PDF page / text page">📄</button>
           <button type="button" id="previewDownload" class="secondary-btn">⬇</button></div>
         <iframe id="previewFrame" sandbox="allow-scripts" title="Preview"></iframe>
         <canvas id="previewCanvas" class="hidden" width="620" height="440"></canvas>
         <pre id="previewText" class="hidden" dir="auto"></pre>
       </div>
-    </section>
-    <div id="attachChips" class="attach-chips hidden"></div>
-    <form id="composer" class="composer">
-      <button type="button" id="terminalBtn" class="round-btn" title="Terminal / Preview" aria-label="Terminal / Preview">💻</button>
-      <button type="button" id="micBtn" class="round-btn" data-i18n-title="micSpeak" data-i18n-aria="micSpeak" title="اتكلم بالمايك" aria-label="اتكلم بالمايك" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></button>
-      <label class="round-btn" data-i18n-title="uploadDoc" data-i18n-aria="uploadDoc" title="ارفع أي ملف 📎" aria-label="ارفع أي ملف" tabindex="0" id="imageLabel">
-        <span class="paperclip-icon" aria-hidden="true">📎</span>
-        <input id="imageInput" type="file" accept="*/*" multiple hidden />
-      </label>
-      <textarea id="input" rows="1" data-i18n-placeholder="composerPlaceholder" placeholder="اسألني أي حاجة…"></textarea>
-      <button type="submit" id="sendBtn" class="send-btn" data-i18n-aria="send" aria-label="ابعت">↑</button>
-    </form>
-    </div>
+    </aside>
     </div>
   </main>
 

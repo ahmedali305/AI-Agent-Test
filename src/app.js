@@ -488,6 +488,10 @@ function attachRunCode(div, text) {
     btn.disabled = true; btn.textContent = '⏳';
     const block = blocks[0];
     const lang = Experts.runnableLang(block.lang);
+    await showWorkPanel('terminal', { newTab: true, title: 'Terminal · ' + lang });
+    $('terminalLang').value = lang;
+    $('terminalInput').value = block.code.split('\n')[0].slice(0, 120);
+    $('terminalOutput').textContent += '\n$ ' + block.code + '\n';
     let result = await window.desktop.runCode({ lang, code: block.code });
     let note = '';
     if (!result.ok) {
@@ -508,6 +512,8 @@ function attachRunCode(div, text) {
     out.className = 'code-output'; out.dir = 'ltr';
     out.textContent = (result.ok ? '✅ ' : '❌ ')
       + (result.output || '') + (result.error ? '\n' + result.error : '') + note;
+    $('terminalOutput').textContent += out.textContent + '\n';
+    $('terminalOutput').scrollTop = $('terminalOutput').scrollHeight;
     row.after(out);
     btn.disabled = false; btn.textContent = '▶ Run';
     smoothScrollToBottom();
@@ -2234,14 +2240,155 @@ async function handleAttachments(entries, text, bubble, agent) {
 
 
 /* Terminal + Preview panel (v0.7.1) */
-let previewBlob = null; let previewFileName = 'preview';
-function showWorkPanel(tab) {
-  $('workPanel').classList.remove('hidden');
-  const term = tab !== 'preview';
+let previewBlob = null; let previewFileName = 'preview'; let previewTextContent = null;
+let workPanelOpen = false;
+/* Chrome-like tabs (v0.7.3): every terminal/browser/preview/sim is
+   its own tab beside the others; close, drag-reorder, + menu. */
+let workTabs = []; let activeWorkTabId = null; let workTabSeq = 0;
+function activeWorkTab() { return workTabs.find((t) => t.id === activeWorkTabId) || null; }
+function snapshotWorkTab() {
+  const tab = activeWorkTab(); if (!tab) return;
+  if (tab.type === 'terminal') {
+    tab.data = { output: $('terminalOutput').textContent,
+      input: $('terminalInput').value, lang: $('terminalLang').value };
+  } else {
+    tab.data = { name: previewFileName, blob: previewBlob, text: previewTextContent, browser: tab.browser, url: tab.url || '' };
+  }
+}
+function renderWorkTabs() {
+  const list = $('workTabs'); if (!list) return;
+  list.innerHTML = '';
+  workTabs.forEach((tab) => {
+    const el = document.createElement('div');
+    el.className = 'chrome-tab' + (tab.id === activeWorkTabId ? ' active' : '');
+    el.setAttribute('role', 'tab');
+    el.setAttribute('aria-selected', String(tab.id === activeWorkTabId));
+    el.draggable = true; el.dataset.tabId = String(tab.id); el.tabIndex = 0;
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activateWorkTab(tab.id); }
+      if (e.key === 'Delete' || e.key === 'Backspace' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'w')) {
+        e.preventDefault(); closeWorkTab(tab.id);
+      }
+    });
+    el.addEventListener('auxclick', (e) => { if (e.button === 1) closeWorkTab(tab.id); });
+    const icon = document.createElement('span');
+    icon.textContent = tab.type === 'terminal' ? '💻' : '🌐';
+    const title = document.createElement('span');
+    title.className = 'tab-title'; title.textContent = tab.title; title.title = tab.title;
+    const close = document.createElement('button');
+    close.type = 'button'; close.className = 'tab-close'; close.textContent = '×';
+    close.setAttribute('aria-label', '×');
+    close.addEventListener('click', (e) => { e.stopPropagation(); closeWorkTab(tab.id); });
+    el.append(icon, title, close);
+    el.addEventListener('click', () => activateWorkTab(tab.id));
+    el.addEventListener('dragstart', (e) => {
+      e.dataTransfer.setData('text/plain', String(tab.id));
+      e.dataTransfer.effectAllowed = 'move';
+    });
+    el.addEventListener('dragover', (e) => { e.preventDefault(); el.classList.add('drag-over'); });
+    el.addEventListener('dragleave', () => el.classList.remove('drag-over'));
+    el.addEventListener('drop', (e) => {
+      e.preventDefault(); el.classList.remove('drag-over');
+      const fromId = Number(e.dataTransfer.getData('text/plain'));
+      const from = workTabs.findIndex((t) => t.id === fromId);
+      const to = workTabs.findIndex((t) => t.id === tab.id);
+      if (from < 0 || to < 0 || from === to) return;
+      const [moved] = workTabs.splice(from, 1);
+      workTabs.splice(to, 0, moved);
+      renderWorkTabs();
+    });
+    list.appendChild(el);
+    if (tab.id === activeWorkTabId) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
+}
+function applyWorkTab(tab) {
+  const term = tab.type === 'terminal';
   $('terminalPane').classList.toggle('hidden', !term);
   $('previewPane').classList.toggle('hidden', term);
-  $('tabTerminal').classList.toggle('active', term);
-  $('tabPreview').classList.toggle('active', !term);
+  if (term) {
+    const d = tab.data || {};
+    $('terminalOutput').textContent = d.output
+      || '$ Nemo Terminal — JS/Python sandbox, Shell asks approval first.';
+    $('terminalInput').value = d.input || '';
+    $('terminalLang').value = d.lang || 'javascript';
+  } else if (tab.browser) {
+    const url = (tab.data && tab.data.url) || tab.url || '';
+    previewContent(url ? new URL(url).hostname : 'Browser',
+      new Blob([''], { type: 'text/html' }),
+      url ? null : '🌐 Type a URL above and press Enter',
+      { fromTab: true, browser: true, url });
+  } else if (tab.data && tab.data.blob) {
+    previewContent(tab.data.name, tab.data.blob, tab.data.text, { fromTab: true });
+  } else {
+    previewContent('preview.html', new Blob([''], { type: 'text/html' }),
+      '<p style="font-family:sans-serif;padding:16px">🌐</p>', { fromTab: true });
+  }
+  renderWorkTabs();
+}
+function activateWorkTab(id) {
+  if (id === activeWorkTabId) { renderWorkTabs(); return; }
+  snapshotWorkTab();
+  activeWorkTabId = id;
+  const tab = activeWorkTab();
+  if (tab) applyWorkTab(tab);
+}
+function createWorkTab(type, title, data) {
+  snapshotWorkTab();
+  workTabSeq += 1;
+  let tabTitle = title || (type === 'terminal' ? 'Terminal' : 'Browser');
+  if (!title && type === 'terminal') {
+    const nums = workTabs.filter((t) => t.type === 'terminal')
+      .map((t) => { const m = /^Terminal(?: (\d+))?$/.exec(t.title); return m ? Number(m[1] || 1) : 0; });
+    if (nums.length) tabTitle = 'Terminal ' + (Math.max(...nums) + 1);
+  }
+  const tab = { id: workTabSeq, type, title: tabTitle,
+    browser: type === 'preview' && !data, url: '', data: data || null };
+  workTabs.push(tab);
+  activeWorkTabId = tab.id;
+  applyWorkTab(tab);
+  return tab;
+}
+function closeWorkTab(id) {
+  const idx = workTabs.findIndex((t) => t.id === id);
+  if (idx < 0) return;
+  const wasActive = id === activeWorkTabId;
+  workTabs.splice(idx, 1);
+  if (!workTabs.length) {
+    activeWorkTabId = null; renderWorkTabs(); setWorkPanelOpen(false); return;
+  }
+  if (wasActive) {
+    const next = workTabs[Math.min(idx, workTabs.length - 1)];
+    activeWorkTabId = next.id; applyWorkTab(next);
+  } else renderWorkTabs();
+}
+async function setWorkPanelOpen(open, tab) {
+  workPanelOpen = Boolean(open);
+  if (workPanelOpen && tab) {
+    const existing = [...workTabs].reverse().find((t) => t.type === tab);
+    if (!workTabs.length) createWorkTab(tab);
+    else if (existing && existing.id !== activeWorkTabId) activateWorkTab(existing.id);
+    else if (!existing) createWorkTab(tab);
+    else renderWorkTabs();
+  }
+  if (workPanelOpen && typeof setChatsPanelOpen === 'function') setChatsPanelOpen(false);
+  document.body.classList.toggle('work-open', workPanelOpen);
+  const btn = $('workPanelBtn');
+  if (btn) btn.setAttribute('aria-expanded', String(workPanelOpen));
+  const panel = $('workPanel');
+  panel.setAttribute('aria-hidden', String(!workPanelOpen));
+  if (workPanelOpen) panel.removeAttribute('inert'); else panel.setAttribute('inert', '');
+  if (window.desktop && window.desktop.setWorkPanel) {
+    try { await window.desktop.setWorkPanel(workPanelOpen, document.documentElement.dir || 'rtl'); } catch (_) {}
+  }
+  if (workPanelOpen && activeWorkTab() && activeWorkTab().type === 'terminal') $('terminalInput').focus();
+  return workPanelOpen;
+}
+function showWorkPanel(tab, opts) {
+  if (opts && opts.newTab) {
+    createWorkTab(tab || 'terminal', opts.title);
+    return setWorkPanelOpen(true);
+  }
+  return setWorkPanelOpen(true, tab || 'terminal');
 }
 let previewPdfState = null; // { name, blob, text, canvasShown }
 function pdfPluginAvailable() {
@@ -2293,15 +2440,29 @@ function showPdfCanvas(show) {
     drawPdfCanvas(previewPdfState.name, previewPdfState.blob, previewPdfState.text);
   }
 }
-function previewContent(name, blob, text) {
-  previewBlob = blob; previewFileName = name;
+function previewContent(name, blob, text, opts) {
+  if (!opts || !opts.fromTab) {
+    createWorkTab('preview', name, { name, blob, text });
+    setWorkPanelOpen(true);
+    return;
+  }
+  previewBlob = blob; previewFileName = name; previewTextContent = text;
+  const urlBar = $('previewUrl');
+  if (urlBar) {
+    urlBar.classList.toggle('hidden', !(opts && opts.browser));
+    if (opts && opts.browser) urlBar.value = opts.url || '';
+  }
   $('previewName').textContent = name;
   const frame = $('previewFrame'); const pre = $('previewText');
   const canvas = $('previewCanvas'); const toggle = $('previewPdfToggle');
   const ext = Attach.extOf(name);
   previewPdfState = null;
   toggle.classList.add('hidden');
-  if (ext === 'html' || ext === 'htm') {
+  if (opts && opts.browser && opts.url) {
+    frame.removeAttribute('sandbox');
+    frame.classList.remove('hidden'); pre.classList.add('hidden'); canvas.classList.add('hidden');
+    frame.removeAttribute('srcdoc'); frame.src = opts.url;
+  } else if (ext === 'html' || ext === 'htm') {
     frame.setAttribute('sandbox', 'allow-scripts');
     frame.classList.remove('hidden'); pre.classList.add('hidden'); canvas.classList.add('hidden');
     frame.removeAttribute('src'); frame.srcdoc = text || '';
@@ -2329,7 +2490,6 @@ function previewContent(name, blob, text) {
     frame.classList.add('hidden'); canvas.classList.add('hidden'); pre.classList.remove('hidden');
     pre.textContent = name + ' — ' + Attach.formatSize(blob.size);
   }
-  showWorkPanel('preview');
 }
 async function runTerminal() {
   const lang = $('terminalLang').value;
@@ -2351,16 +2511,52 @@ async function runTerminal() {
     + (result.ok && !result.output ? '✅' : '') + '\n';
   out.scrollTop = out.scrollHeight;
 }
-if ($('terminalBtn')) {
-  $('terminalBtn').addEventListener('click', () => {
-    $('workPanel').classList.toggle('hidden');
-    if (!$('workPanel').classList.contains('hidden')) $('terminalInput').focus();
-  });
-  $('tabTerminal').addEventListener('click', () => showWorkPanel('terminal'));
-  $('tabPreview').addEventListener('click', () => showWorkPanel('preview'));
-  $('closeWorkPanel').addEventListener('click', () => $('workPanel').classList.add('hidden'));
+if ($('workPanelBtn')) {
+  $('workPanelBtn').addEventListener('click', () => setWorkPanelOpen(!workPanelOpen, 'terminal'));
+  const newTabBtn = $('newWorkTab'); const newTabMenu = $('newTabMenu');
+  if (newTabBtn && newTabMenu) {
+    newTabBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const open = newTabMenu.classList.toggle('hidden') === false;
+      newTabBtn.setAttribute('aria-expanded', String(open));
+    });
+    newTabMenu.querySelectorAll('[data-new-tab]').forEach((item) => {
+      item.addEventListener('click', () => {
+        newTabMenu.classList.add('hidden');
+        newTabBtn.setAttribute('aria-expanded', 'false');
+        showWorkPanel(item.dataset.newTab, { newTab: true });
+      });
+    });
+    document.addEventListener('click', (e) => {
+      if (!newTabMenu.classList.contains('hidden') && !newTabMenu.contains(e.target)) {
+        newTabMenu.classList.add('hidden');
+        newTabBtn.setAttribute('aria-expanded', 'false');
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !newTabMenu.classList.contains('hidden')) {
+        newTabMenu.classList.add('hidden');
+        newTabBtn.setAttribute('aria-expanded', 'false');
+        newTabBtn.focus();
+      }
+    });
+  }
+  $('closeWorkPanel').addEventListener('click', () => setWorkPanelOpen(false));
   $('terminalRun').addEventListener('click', runTerminal);
   $('terminalInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') runTerminal(); });
+  const urlBar = $('previewUrl');
+  if (urlBar) urlBar.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    let url = urlBar.value.trim();
+    if (!url) return;
+    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    try { url = new URL(url).toString(); } catch (_) { return; }
+    const tab = activeWorkTab();
+    if (tab) { tab.browser = true; tab.url = url; tab.title = new URL(url).hostname; }
+    previewContent(new URL(url).hostname, new Blob([''], { type: 'text/html' }),
+      null, { fromTab: true, browser: true, url });
+    renderWorkTabs();
+  });
   $('previewDownload').addEventListener('click', () => {
     if (previewBlob) downloadBlob(previewBlob, previewBlob.type, 'nemo-file', previewFileName);
   });
@@ -4041,7 +4237,7 @@ $('settingsBtn').addEventListener('click', () => {
   syncMicSettings();
   const nowHidden = $('settings').classList.toggle('hidden');
   document.body.classList.toggle('settings-open', !nowHidden);
-  if (!nowHidden) setChatsPanelOpen(false);
+  if (!nowHidden) { setChatsPanelOpen(false); if (typeof workPanelOpen !== 'undefined' && workPanelOpen) setWorkPanelOpen(false); }
 });
 $('saveSettings').addEventListener('click', () => {
   const s = loadSettings();
@@ -4248,6 +4444,9 @@ function renderActiveChat() {
 /* Side drawer (v0.4.6): slides in from the side, chat reflows
    beside it; selecting a conversation closes it (openChat). */
 function setChatsPanelOpen(open) {
+  // Drawer + split page together would clip the terminal (review):
+  // opening chats closes the work panel, symmetric with the reverse.
+  if (open && typeof workPanelOpen !== 'undefined' && workPanelOpen) setWorkPanelOpen(false);
   const drawer = $('chatsPanel');
   drawer.setAttribute('aria-hidden', String(!open));
   drawer.inert = !open; // keep keyboard focus out while closed
@@ -4452,13 +4651,37 @@ renderLibrary();
 renderActiveChat();
 inputEl.focus();
 
-/* Keyboard access for image upload label */
-$('imageLabel').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' || e.key === ' ') {
-    e.preventDefault();
-    $('imageInput').click();
+/* Paperclip type menu (v0.7.3): choose file/image/video/audio,
+   then the picker opens filtered to that type. Esc/outside closes. */
+(function initAttachMenu() {
+  const btn = $('attachBtn'); const menu = $('attachMenu'); const input = $('imageInput');
+  if (!btn || !menu || !input) return;
+  const ACCEPT = { file: '*/*', image: 'image/*', video: 'video/*', audio: 'audio/*' };
+  function setOpen(open) {
+    menu.classList.toggle('hidden', !open);
+    btn.setAttribute('aria-expanded', String(open));
+    if (open) { const first = menu.querySelector('button'); if (first) first.focus(); }
   }
-});
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setOpen(menu.classList.contains('hidden'));
+  });
+  menu.querySelectorAll('[data-attach-type]').forEach((item) => {
+    item.addEventListener('click', () => {
+      input.accept = ACCEPT[item.dataset.attachType] || '*/*';
+      setOpen(false);
+      input.click();
+    });
+  });
+  document.addEventListener('click', (e) => {
+    if (!menu.classList.contains('hidden') && !menu.contains(e.target)) setOpen(false);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !menu.classList.contains('hidden')) {
+      setOpen(false); btn.focus();
+    }
+  });
+})();
 
 /* Right-click context menu (Ahmed live: no options on right-click;
    v0.6.1: Paste appeared but did nothing — API-key field is

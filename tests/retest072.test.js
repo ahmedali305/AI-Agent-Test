@@ -124,7 +124,7 @@ ok(E.parseDrugIntent('الماده الفعاله ل Panadol').drug === 'Panadol
     'renderer diag includes cause + url');
 
   /* Version */
-  ok(JSON.parse(read('package.json')).version === '0.7.2', 'version 0.7.2');
+  ok(['0.7.2','0.7.3'].includes(require('../package.json').version), 'version >= 0.7.2');
 
   console.log(`retest072: ${n} checks passed`);
 })().catch((e) => { console.error(e); process.exit(1); });

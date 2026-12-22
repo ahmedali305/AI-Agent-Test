@@ -20,7 +20,10 @@ let collapsed = false;
    fixed size so the window can never exceed it. */
 const PANEL_DEFAULT = { width: 400, height: 620 };
 const PANEL_MIN = { width: 340, height: 520 };
-const PANEL_MAX = { width: 720, height: 960 };
+const PANEL_MAX = { width: 720, height: 960 }; // closed/chat width
+const WORK_WIDTH = 420; // v0.7.3 side page extra width
+const WORK_MAX_WIDTH = PANEL_MAX.width + WORK_WIDTH;
+let workOpen = false;
 const ORB = { width: 96, height: 96 };
 /* v0.6.0: panel resizable by dragging edges/corners (Ahmed asked
    for resize arrows), size remembered across launches. The orb
@@ -50,8 +53,8 @@ function lockSize(size) {
   win.setMaximumSize(size.width, size.height);
 }
 function panelBounds() {
-  win.setMinimumSize(PANEL_MIN.width, PANEL_MIN.height);
-  win.setMaximumSize(PANEL_MAX.width, PANEL_MAX.height);
+  win.setMinimumSize(PANEL_MIN.width + (workOpen ? WORK_WIDTH : 0), PANEL_MIN.height);
+  win.setMaximumSize(workOpen ? WORK_MAX_WIDTH : PANEL_MAX.width, PANEL_MAX.height);
   win.setResizable(true);
 }
 
@@ -62,10 +65,10 @@ function createWindow() {
     width: PANEL.width,
     height: PANEL.height,
     minWidth: PANEL_MIN.width,
-    maxWidth: PANEL_MAX.width,
+    maxWidth: WORK_MAX_WIDTH,
     minHeight: PANEL_MIN.height,
     maxHeight: PANEL_MAX.height,
-    x: width - 420,
+    x: Math.max(0, width - PANEL.width - 20),
     y: 40,
     frame: false,
     transparent: true,
@@ -88,8 +91,10 @@ function createWindow() {
   win.on('resize', () => {
     if (collapsed) return;
     const b = win.getBounds();
+    // While split, chat width = total - work column; height always saved.
+    const chatWidth = workOpen ? b.width - WORK_WIDTH : b.width;
     PANEL = {
-      width: Math.min(PANEL_MAX.width, Math.max(PANEL_MIN.width, b.width)),
+      width: Math.min(PANEL_MAX.width, Math.max(PANEL_MIN.width, chatWidth)),
       height: Math.min(PANEL_MAX.height, Math.max(PANEL_MIN.height, b.height)),
     };
     savePanelSize();
@@ -131,7 +136,7 @@ function clampPosition(x, y, size) {
 ipcMain.handle('window-move-by', (_e, dx, dy) => {
   if (!win) return;
   const b = win.getBounds();
-  const size = collapsed ? ORB : PANEL;
+  const size = collapsed ? ORB : { width: b.width, height: b.height };
   const pos = clampPosition(b.x + Math.round(dx), b.y + Math.round(dy), size);
   win.setPosition(pos.x, pos.y);
   // Correct any DPI growth from the move in the same call.
@@ -139,23 +144,47 @@ ipcMain.handle('window-move-by', (_e, dx, dy) => {
 });
 
 ipcMain.handle('set-collapsed', (_e, next) => {
-  const prevSize = collapsed ? ORB : PANEL;
+  const prevSize = collapsed ? ORB : { width: PANEL.width + (workOpen ? WORK_WIDTH : 0), height: PANEL.height };
   collapsed = Boolean(next);
   const b = win.getBounds();
   // Anchor the top-inline-end corner so the orb stays where the panel
   // header was (and the panel reopens from the orb) instead of jumping.
-  const size = collapsed ? ORB : PANEL;
+  const size = collapsed ? ORB : { width: PANEL.width + (workOpen ? WORK_WIDTH : 0), height: PANEL.height };
   const pos = clampPosition(b.x + prevSize.width - size.width, b.y, size);
   // Loosen the size lock before resizing (expanding past the orb's
   // 96×96 maximum would otherwise be refused), then re-lock.
   win.setMinimumSize(1, 1);
-  win.setMaximumSize(PANEL_MAX.width, PANEL_MAX.height);
+  win.setMaximumSize(WORK_MAX_WIDTH, PANEL_MAX.height);
   win.setResizable(true);
   win.setSize(size.width, size.height);
   win.setPosition(pos.x, pos.y);
   if (collapsed) { win.setResizable(false); lockSize(ORB); }
   else panelBounds();
   return collapsed;
+});
+
+/* v0.7.3 side page: widen window by WORK_WIDTH on open (expand
+   toward inline-end: left in RTL, right in LTR), restore exact
+   remembered chat width on close. Clamped to the display work area. */
+ipcMain.handle('set-work-panel', (_e, open, dir) => {
+  if (!win || collapsed) return { open: workOpen, width: win ? win.getBounds().width : 0 };
+  const next = Boolean(open);
+  if (next === workOpen) return { open: workOpen, width: win.getBounds().width };
+  const b = win.getBounds();
+  const area = screen.getDisplayMatching(b).workArea;
+  const target = next
+    ? Math.min(area.width, PANEL.width + WORK_WIDTH)
+    : PANEL.width;
+  let x = b.x;
+  if (dir === 'rtl') x = next ? b.x - (target - b.width) : b.x + (b.width - target);
+  x = Math.min(Math.max(x, area.x), area.x + area.width - target);
+  workOpen = next;
+  win.setMinimumSize(1, 1);
+  win.setMaximumSize(WORK_MAX_WIDTH, PANEL_MAX.height);
+  win.setResizable(true);
+  win.setBounds({ x: Math.round(x), y: b.y, width: target, height: b.height });
+  panelBounds();
+  return { open: workOpen, width: target };
 });
 
 ipcMain.handle('quit-app', () => app.quit());

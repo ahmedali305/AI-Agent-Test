@@ -393,6 +393,9 @@ body.settings-open .agents-bar, body.settings-open .messages { display: none; }
 .new-chat-btn:disabled, .chats-toggle:disabled { opacity:.5; cursor:wait; }
 .chats-toggle { flex:none; display:flex; align-items:center; gap:6px; background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:999px; padding:8px 13px; font-size:12.5px; font-family:inherit; cursor:pointer; }
 .chats-toggle:hover, .chats-toggle[aria-expanded="true"] { border-color:var(--accent-2); }
+.work-toggle { flex:none; width:38px; display:flex; align-items:center; justify-content:center; background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:999px; cursor:pointer; }
+.work-toggle:hover, .work-toggle[aria-expanded="true"] { border-color:var(--accent-2); color:#9df0e4; background:rgba(14,159,143,.14); }
+[dir="rtl"] .work-toggle svg { transform:scaleX(-1); }
 .chats-count { background:var(--surface-2); border:1px solid var(--border); color:var(--muted); border-radius:999px; padding:0 7px; font-size:11px; line-height:1.7; }
 /* v0.4.6 side drawer (Ahmed: not a cloud dropping from the top):
    pressing «المحادثات» slides a column in from the side (inline-start
@@ -720,23 +723,62 @@ body.drag-over .panel { outline: 2px dashed var(--accent-2); outline-offset: -6p
   width: 18px; height: 18px; border-radius: 50%; cursor: pointer; line-height: 1; }
 .code-output{background:rgba(0,0,0,.35);border-radius:10px;padding:10px;white-space:pre-wrap;font-size:12px;overflow:auto}
 
-/* Terminal + Preview work panel (v0.7.1) */
-.work-panel { margin: 6px 10px 0; border: 1px solid rgba(124,92,255,.45);
-  border-radius: 14px; overflow: hidden; background: rgba(0,0,0,.35); }
-.work-panel.hidden, .preview-pane.hidden, .terminal-pane.hidden { display: none; }
-.work-tabs { display: flex; gap: 4px; padding: 6px; }
-.work-tab { border: 0; border-radius: 999px; padding: 5px 12px; cursor: pointer;
-  background: rgba(255,255,255,.08); color: inherit; font-size: 12px; }
-.work-tab.active { background: rgba(124,92,255,.55); }
-.work-close { margin-inline-start: auto; }
-#terminalOutput { margin: 0; padding: 10px; min-height: 90px; max-height: 180px;
-  overflow: auto; white-space: pre-wrap; font-size: 12px; color: #9fe8b1; }
-.terminal-row { display: flex; gap: 6px; padding: 6px; }
-.terminal-row input { flex: 1; min-width: 0; }
-.preview-bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 12px; }
-.preview-bar span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#previewFrame { width: 100%; height: 220px; border: 0; background: #fff; }
-#previewCanvas { width: 100%; height: 220px; display: block; background: #fff; }
-#previewCanvas.hidden, #previewFrame.hidden, #previewPdfToggle.hidden { display: none; }
-#previewText { margin: 0; padding: 10px; max-height: 220px; overflow: auto; white-space: pre-wrap; font-size: 12px; }
-#previewText.hidden { display: none; }
+/* Terminal + Preview side page (v0.7.3): split-screen column at
+   inline-end (left in RTL, right in LTR); window widens in main. */
+.work-panel { flex:none; width:0; min-width:0; overflow:hidden; visibility:hidden;
+  border-inline-start:1px solid transparent; background:rgba(0,0,0,.35);
+  display:flex; flex-direction:column; }
+body.work-open .work-panel { width:min(420px,52vw); visibility:visible;
+  border-inline-start-color:rgba(124,92,255,.45); }
+body.work-open .chat-column { min-width:320px; }
+body.settings-open .work-panel { display:none; }
+.preview-pane.hidden, .terminal-pane.hidden { display:none; }
+.work-tabs { flex:none; display:flex; align-items:flex-end; gap:4px; padding:8px 8px 0; }
+.work-tabs-list { flex:1; min-width:0; display:flex; gap:3px; overflow-x:auto; scrollbar-width:none; }
+.work-tabs-list::-webkit-scrollbar { display:none; }
+.chrome-tab { flex:1 1 0; min-width:0; max-width:170px; display:flex; align-items:center; gap:4px;
+  padding:7px 5px; border-radius:10px 10px 0 0; cursor:pointer; user-select:none;
+  background:rgba(255,255,255,.05); color:var(--muted); font-size:12px; border:1px solid transparent; border-bottom:0; }
+.chrome-tab.active { background:rgba(124,92,255,.28); color:var(--text); border-color:rgba(124,92,255,.45); }
+.chrome-tab .tab-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.chrome-tab .tab-close { flex:none; width:18px; height:18px; border:0; border-radius:50%;
+  background:transparent; color:inherit; cursor:pointer; line-height:1; padding:0; }
+.chrome-tab .tab-close:hover { background:rgba(255,255,255,.18); }
+.chrome-tab.drag-over { outline:2px dashed var(--accent-2); outline-offset:-2px; }
+.new-tab-wrap { position:relative; flex:none; }
+.new-tab-btn { width:30px; height:30px; font-size:17px; line-height:1; }
+.attach-menu.new-tab-menu { bottom:auto; top:calc(100% + 6px); inset-inline-start:auto; inset-inline-end:0; }
+[dir="rtl"] .attach-menu.new-tab-menu { inset-inline-start:auto; inset-inline-end:0; }
+.work-tab { border:0; border-radius:999px; padding:6px 13px; cursor:pointer;
+  background:rgba(255,255,255,.08); color:inherit; font-size:12px; font-family:inherit; }
+.work-tab.active { background:rgba(124,92,255,.55); }
+.work-close { margin-inline-start:auto; width:30px; }
+.terminal-pane, .preview-pane { flex:1; min-height:0; display:flex; flex-direction:column; }
+#terminalOutput { flex:1; margin:0; padding:12px; overflow:auto; white-space:pre-wrap;
+  font-size:12.5px; line-height:1.6; color:#9fe8b1; }
+.terminal-row { flex:none; display:flex; gap:6px; padding:8px; }
+.terminal-row input { flex:1; min-width:0; }
+.preview-bar { flex:none; display:flex; align-items:center; gap:8px; padding:6px 10px; font-size:12px; }
+.preview-bar span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#previewFrame { flex:1; width:100%; min-height:0; border:0; background:#fff; }
+#previewCanvas { flex:1; width:100%; min-height:0; display:block; background:#fff; object-fit:contain; }
+#previewCanvas.hidden, #previewFrame.hidden, #previewPdfToggle.hidden { display:none; }
+#previewText { flex:1; margin:0; padding:12px; overflow:auto; white-space:pre-wrap; font-size:12.5px; }
+#previewText.hidden { display:none; }
+
+/* Paperclip type menu (v0.7.3) */
+.attach-wrap { position:relative; flex:none; display:flex; }
+.attach-menu { position:absolute; bottom:calc(100% + 10px); inset-inline-start:0; z-index:60;
+  min-width:168px; padding:6px; display:flex; flex-direction:column; gap:2px;
+  background:var(--surface); border:1px solid var(--border); border-radius:14px;
+  box-shadow:0 16px 40px rgba(0,0,0,.5); animation:panel-in .18s ease both; }
+.attach-menu.hidden { display:none; }
+.attach-menu button { display:flex; align-items:center; gap:10px; width:100%;
+  padding:9px 11px; border:0; border-radius:9px; background:transparent;
+  color:var(--text); font-family:inherit; font-size:13.5px; text-align:start; cursor:pointer; }
+.attach-menu button:hover, .attach-menu button:focus-visible { background:var(--surface-2); outline:none; }
+
+#previewUrl { flex:1; min-width:0; padding:5px 9px; border-radius:999px;
+  border:1px solid var(--border); background:var(--surface); color:var(--text);
+  font-family:inherit; font-size:12px; }
+#previewUrl.hidden { display:none; }
