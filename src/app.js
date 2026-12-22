@@ -3715,11 +3715,13 @@ function removeWorkingOverlay(immediate = false) {
   if (immediate || overlay.classList.contains('leaving')) {
     if (!immediate) return;
     overlay.remove();
+    document.body.classList.remove('nemo-working');
     return;
   }
   /* Work stopped: animation stops first, then it fades out and
      disappears (Ahmed) instead of vanishing abruptly. */
   overlay.classList.add('leaving');
+  document.body.classList.remove('nemo-working');
   overlay.setAttribute('aria-hidden', 'true');
   setTimeout(() => overlay.remove(), 340);
 }
@@ -3750,6 +3752,7 @@ function makeWorkingBubble(lang) {
   dots.innerHTML = '<i></i><i></i><i></i>';
   overlay.append(scene, pill, dots);
   document.body.appendChild(overlay);
+  document.body.classList.add('nemo-working');
 
   const div = document.createElement('div');
   div.className = 'msg msg-assistant working-bubble typing';
@@ -5315,8 +5318,30 @@ function toggleSettingsPanel() {
   syncMicSettings();
   const nowHidden = $('settings').classList.toggle('hidden');
   document.body.classList.toggle('settings-open', !nowHidden);
-  if (!nowHidden) { setChatsPanelOpen(false); if (typeof workPanelOpen !== 'undefined' && workPanelOpen) setWorkPanelOpen(false); }
+  if (!nowHidden) {
+    setChatsPanelOpen(false);
+    if (typeof workPanelOpen !== 'undefined' && workPanelOpen) setWorkPanelOpen(false);
+    const back = $('settingsBackBtn'); if (back) back.focus();
+  }
 }
+/* v0.7.9 (Ahmed): Settings must always have a clear way out —
+   back button, X, or Esc returns to the chat (no forced app close). */
+function closeSettingsPanel() {
+  if ($('settings').classList.contains('hidden')) return false;
+  $('settings').classList.add('hidden');
+  document.body.classList.remove('settings-open');
+  const input = $('input'); if (input) input.focus();
+  return true;
+}
+$('settingsBackBtn').addEventListener('click', closeSettingsPanel);
+$('settingsCloseBtn').addEventListener('click', closeSettingsPanel);
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!$('settings').classList.contains('hidden')) {
+    e.preventDefault();
+    closeSettingsPanel();
+  }
+});
 $('saveSettings').addEventListener('click', () => {
   const s = loadSettings();
   s.brains = draftBrains.filter((b) => b.baseUrl || b.model || b.apiKey);
@@ -5332,8 +5357,7 @@ $('saveSettings').addEventListener('click', () => {
   s.voiceChoice = $('voiceChoice').value || '';
   saveSettings(s);
   syncModeSelect();
-  $('settings').classList.add('hidden');
-  document.body.classList.remove('settings-open');
+  closeSettingsPanel();
   renderMessage(t('settingsSaved', { count: s.brains.length }), 'system');
 });
 

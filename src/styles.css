@@ -1187,3 +1187,44 @@ body.split-dragging iframe,body.split-dragging webview{pointer-events:none}
   border-color:rgba(167,139,250,.8)}
 .hamburger-settings:focus-visible{outline:2px solid var(--accent-2,#2dd4bf);
   outline-offset:2px}
+
+/* v0.7.9 (Ahmed): Settings always has a clear exit — back button
+   + X at the top of Settings (Esc too, wired in app.js), returning
+   to the chat instead of forcing an app close. */
+.settings-head{display:flex;align-items:center;gap:10px;flex:none}
+.settings-back{display:inline-flex;align-items:center;gap:7px;flex:none;
+  padding:8px 14px;border-radius:999px;cursor:pointer;
+  border:1px solid rgba(167,139,250,.55);background:rgba(124,92,255,.20);
+  color:#fff;font:700 13px/1.2 inherit;
+  transition:background .15s,border-color .15s,transform .15s}
+.settings-back:hover{background:rgba(124,92,255,.38);
+  border-color:rgba(167,139,250,.9)}
+.settings-back:active{transform:scale(.97)}
+[dir="rtl"] .settings-back svg{transform:scaleX(-1)}
+.settings-head-title{flex:1;text-align:center;color:var(--muted,#a7adc2);
+  font-size:13px;font-weight:700;letter-spacing:.2px}
+.settings-close{flex:none;width:36px;height:36px;display:flex;
+  align-items:center;justify-content:center;border-radius:50%;
+  cursor:pointer;border:1px solid rgba(255,255,255,.16);
+  background:rgba(255,255,255,.06);color:#eceaff;
+  transition:background .15s,border-color .15s,transform .15s}
+.settings-close:hover{background:rgba(255,90,105,.22);
+  border-color:rgba(255,90,105,.55);color:#fff}
+.settings-close:active{transform:scale(.94)}
+.settings-back:focus-visible,.settings-close:focus-visible{
+  outline:2px solid var(--accent-2,#2dd4bf);outline-offset:2px}
+
+/* v0.7.9 (Ahmed): working indicator at the very top, no box —
+   just the dinosaur at his laptop with «بيفكر» under him,
+   fully transparent (no border, no background panel). */
+.working-overlay{top:2px;gap:2px;padding:0;background:transparent;
+  border:none;border-radius:0;box-shadow:none}
+.working-overlay .working-mascot{border:none;
+  filter:drop-shadow(0 3px 8px rgba(0,0,0,.45))}
+.working-overlay .working-pill{background:transparent;border:none;
+  box-shadow:none;padding:0 4px;font-size:12px;
+  text-shadow:0 1px 6px rgba(0,0,0,.75),0 0 2px rgba(0,0,0,.6)}
+/* While the topmost transparent indicator is up, fade the header
+   tagline/status so «Nemo · بيفكر» never overlaps that text. */
+.identity p,.net-status{transition:opacity .25s ease}
+body.nemo-working .identity p,body.nemo-working .net-status{opacity:0}
