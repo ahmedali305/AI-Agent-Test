@@ -4,6 +4,8 @@ contextBridge.exposeInMainWorld('desktop', {
   deviceStatus: () => ipcRenderer.invoke('device-status'),
   deviceHealth: () => ipcRenderer.invoke('device-health'),
   deviceHealthPermission: (payload) => ipcRenderer.invoke('device-health-permission', payload),
+  diskCleanupAnalyze: () => ipcRenderer.invoke('disk-cleanup-analyze'),
+  diskCleanupRun: (payload) => ipcRenderer.invoke('disk-cleanup-run', payload),
   fetchGeneratedImage: (url) => ipcRenderer.invoke('fetch-generated-image', url),
   setCollapsed: (collapsed) => ipcRenderer.invoke('set-collapsed', collapsed),
   setWorkPanel: (open, dir) => ipcRenderer.invoke('set-work-panel', open, dir),

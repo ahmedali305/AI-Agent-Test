@@ -1,5 +1,18 @@
 # Nemo AI — مساعدك الشخصي العائم
 
+## v0.9.3 — Disk cleanup solution + core relevance guard
+
+«المساحة الفاضية قليلة (7%) عاوز حل» now gets actionable cleanup
+analysis (largest folders, old temp files, Downloads review, Recycle
+Bin, app caches, move suggestions), never device specs. Only old
+temp files + Recycle Bin are safe candidates, deleted only after
+explicit confirmation of the exact plan; personal files are
+review-only. Free space is re-read after cleanup to verify what was
+actually freed. Core relevance guard: every request/question gets a
+directly relevant answer (code/general/informational), unrelated
+replies retry once with a corrective prompt, and source chips stay
+under informational replies.
+
 ## v0.9.2 — Deeper device health (battery cycles/capacities, GPU, drives SMART, top processes, network; on demand + permission only)
 
 ## v0.9.1 — Device health on demand + Egyptian curricula

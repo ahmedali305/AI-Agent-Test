@@ -6,6 +6,7 @@ const Languages = require('./src/languages.js');
 const UniversalRunner = require('./src/universal-runner.js');
 const AgentOS = require('./src/agent-os.js');
 const DeviceHealth = require('./src/device-health.js');
+const DiskCleanup = require('./src/disk-cleanup.js');
 const { execFile } = require('child_process');
 const { Notification } = require('electron');
 const os = require('os');
@@ -465,6 +466,254 @@ ipcMain.handle('device-health', async () => {
     at: new Date().toISOString(),
   };
   return { ok: true, metrics, evaluation: DeviceHealth.evaluate(metrics) };
+});
+
+
+/* v0.9.3 disk cleanup follow-up (Ahmed): «المساحة قليلة عاوز حل»
+   must produce actionable analysis, never specs. Scanning is bounded
+   and on-demand behind the same device permission. Deletion is only
+   for main-generated safe candidates (old temp files + Recycle Bin),
+   only after explicit renderer confirmation of the exact plan, and
+   free space is re-read from the disk afterwards to verify. Personal
+   folders are analysis/review only — never auto-deleted. */
+const cleanupPlans = new Map();
+async function diskSpaceBytes(target) {
+  try {
+    const st = await fs.promises.statfs(target || os.homedir());
+    return { totalBytes: st.blocks * st.bsize, freeBytes: st.bavail * st.bsize };
+  } catch (_) { return null; }
+}
+async function scanPath(root, opts = {}) {
+  const deadline = opts.deadline || (Date.now() + 12000);
+  const maxFiles = opts.maxFiles || 60000;
+  const maxDepth = opts.maxDepth == null ? 6 : opts.maxDepth;
+  let bytes = 0; let fileCount = 0; let partial = false;
+  const largestFiles = [];
+  const stack = [{ dir: root, depth: 0 }];
+  while (stack.length) {
+    if (Date.now() > deadline || fileCount >= maxFiles) { partial = true; break; }
+    const { dir, depth } = stack.pop();
+    let entries = [];
+    try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (_) { continue; }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (depth < maxDepth) stack.push({ dir: full, depth: depth + 1 });
+        else partial = true;
+      } else if (entry.isFile()) {
+        try {
+          const st = await fs.promises.stat(full);
+          bytes += st.size; fileCount += 1;
+          largestFiles.push({ path: full, label: entry.name, bytes: st.size, mtimeMs: st.mtimeMs });
+          if (largestFiles.length > 40) {
+            largestFiles.sort((a, b) => b.bytes - a.bytes);
+            largestFiles.length = 20;
+          }
+        } catch (_) {}
+        if (fileCount >= maxFiles) { partial = true; break; }
+      }
+    }
+  }
+  largestFiles.sort((a, b) => b.bytes - a.bytes);
+  return { path: root, bytes, fileCount, partial, largestFiles: largestFiles.slice(0, 8) };
+}
+async function oldTempCandidate(roots, deadline) {
+  const cutoff = Date.now() - 7 * 24 * 3600 * 1000;
+  const files = []; let bytes = 0; let oldest = 0; let partial = false;
+  for (const root of roots) {
+    const stack = [{ dir: root, depth: 0 }];
+    while (stack.length) {
+      if (Date.now() > deadline || files.length >= 5000) { partial = true; break; }
+      const { dir, depth } = stack.pop();
+      let entries = [];
+      try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (_) { continue; }
+      for (const entry of entries) {
+        if (entry.isSymbolicLink()) continue;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) { if (depth < 4) stack.push({ dir: full, depth: depth + 1 }); continue; }
+        if (!entry.isFile()) continue;
+        try {
+          const st = await fs.promises.stat(full);
+          if (st.mtimeMs < cutoff) {
+            files.push({ path: full, bytes: st.size, mtimeMs: st.mtimeMs });
+            bytes += st.size;
+            oldest = Math.max(oldest, Math.floor((Date.now() - st.mtimeMs) / 86400000));
+          }
+        } catch (_) {}
+      }
+    }
+  }
+  return { id: 'temp-old', kind: 'temp', label: 'Old temporary files (>7 days)', bytes,
+    fileCount: files.length, oldestDays: oldest || null, files, roots, partial };
+}
+function cleanupRoots() {
+  const home = os.homedir();
+  const get = (name, fallback) => {
+    try {
+      const value = app.getPath(name);
+      /* Some Linux/XDG setups return HOME for every known folder;
+         prefer the conventional subfolder when it exists so the
+         same tree is never scanned/counted twice. */
+      if (path.resolve(value) === path.resolve(home) && fs.existsSync(fallback)) return fallback;
+      return value;
+    } catch (_) { return fallback; }
+  };
+  const personal = [
+    { id: 'downloads', label: 'Downloads', path: get('downloads', path.join(home, 'Downloads')) },
+    { id: 'documents', label: 'Documents', path: get('documents', path.join(home, 'Documents')) },
+    { id: 'desktop', label: 'Desktop', path: get('desktop', path.join(home, 'Desktop')) },
+    { id: 'pictures', label: 'Pictures', path: get('pictures', path.join(home, 'Pictures')) },
+    { id: 'videos', label: 'Videos', path: get('videos', path.join(home, 'Videos')) },
+    { id: 'music', label: 'Music', path: get('music', path.join(home, 'Music')) },
+  ];
+  const tempRoots = [os.tmpdir()];
+  if (process.platform === 'win32') {
+    if (process.env.LOCALAPPDATA) tempRoots.push(path.join(process.env.LOCALAPPDATA, 'Temp'));
+    if (process.env.SystemRoot) tempRoots.push(path.join(process.env.SystemRoot, 'Temp'));
+  }
+  const recycleRoots = process.platform === 'win32'
+    ? [path.join(path.parse(home).root, '$Recycle.Bin')]
+    : process.platform === 'darwin'
+      ? [path.join(home, '.Trash')]
+      : [path.join(home, '.local', 'share', 'Trash', 'files')];
+  const cacheRoots = process.platform === 'win32' && process.env.LOCALAPPDATA ? [
+    { id: 'chrome-cache', label: 'Chrome cache', path: path.join(process.env.LOCALAPPDATA, 'Google', 'Chrome', 'User Data', 'Default', 'Cache') },
+    { id: 'edge-cache', label: 'Edge cache', path: path.join(process.env.LOCALAPPDATA, 'Microsoft', 'Edge', 'User Data', 'Default', 'Cache') },
+    { id: 'npm-cache', label: 'npm cache', path: path.join(process.env.LOCALAPPDATA, 'npm-cache') },
+    { id: 'pip-cache', label: 'pip cache', path: path.join(process.env.LOCALAPPDATA, 'pip', 'Cache') },
+  ] : [
+    { id: 'npm-cache', label: 'npm cache', path: path.join(home, '.npm', '_cacache') },
+    { id: 'pip-cache', label: 'pip cache', path: path.join(home, '.cache', 'pip') },
+  ];
+  return { home, personal, tempRoots: [...new Set(tempRoots)], recycleRoots, cacheRoots };
+}
+ipcMain.handle('disk-cleanup-analyze', async () => {
+  if (!healthGranted()) return { ok: false, error: 'permission-required' };
+  const deadline = Date.now() + 20000;
+  const roots = cleanupRoots();
+  const disk = await diskSpaceBytes(roots.home);
+  const largest = []; const reviewCandidates = []; let partial = false;
+  const seenRoots = new Set();
+  for (const item of roots.personal) {
+    const resolvedRoot = path.resolve(item.path);
+    if (seenRoots.has(resolvedRoot)) continue;
+    seenRoots.add(resolvedRoot);
+    if (!fs.existsSync(item.path)) continue;
+    const scan = await scanPath(item.path, { deadline, maxFiles: 25000, maxDepth: 5 });
+    partial = partial || scan.partial;
+    if (scan.bytes > 0) largest.push({ id: item.id, label: item.label, path: item.path, bytes: scan.bytes, fileCount: scan.fileCount });
+    if (item.id === 'downloads') {
+      const cutoff = Date.now() - 90 * 24 * 3600 * 1000;
+      const oldLarge = scan.largestFiles.filter((f) => f.mtimeMs < cutoff || f.bytes >= 500e6);
+      if (oldLarge.length) reviewCandidates.push({ id: 'downloads-review', label: 'Old/large Downloads',
+        path: item.path, bytes: oldLarge.reduce((a, f) => a + f.bytes, 0), fileCount: oldLarge.length });
+      for (const f of scan.largestFiles.slice(0, 3)) {
+        if (f.bytes >= 100e6) reviewCandidates.push({ id: 'download-file', label: f.label, path: f.path, bytes: f.bytes, fileCount: 1 });
+      }
+    }
+    /* Largest child folders inside each personal root (bounded). */
+    try {
+      const children = fs.readdirSync(item.path, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && !e.isSymbolicLink()).slice(0, 30);
+      for (const child of children) {
+        if (Date.now() > deadline) { partial = true; break; }
+        const childPath = path.join(item.path, child.name);
+        const childScan = await scanPath(childPath, { deadline, maxFiles: 8000, maxDepth: 4 });
+        partial = partial || childScan.partial;
+        if (childScan.bytes >= 100e6) largest.push({ id: 'folder', label: `${item.label} / ${child.name}`,
+          path: childPath, bytes: childScan.bytes, fileCount: childScan.fileCount });
+      }
+    } catch (_) {}
+  }
+  for (const cache of roots.cacheRoots) {
+    if (!fs.existsSync(cache.path) || Date.now() > deadline) continue;
+    const scan = await scanPath(cache.path, { deadline, maxFiles: 12000, maxDepth: 4 });
+    partial = partial || scan.partial;
+    if (scan.bytes > 0) {
+      largest.push({ id: cache.id, label: cache.label, path: cache.path, bytes: scan.bytes, fileCount: scan.fileCount });
+      reviewCandidates.push({ id: cache.id, label: cache.label, path: cache.path, bytes: scan.bytes, fileCount: scan.fileCount });
+    }
+  }
+  const temp = await oldTempCandidate(roots.tempRoots, deadline);
+  partial = partial || temp.partial;
+  let recycleBytes = 0; let recycleFiles = 0;
+  for (const root of roots.recycleRoots) {
+    if (!fs.existsSync(root)) continue;
+    const scan = await scanPath(root, { deadline, maxFiles: 20000, maxDepth: 5 });
+    partial = partial || scan.partial;
+    recycleBytes += scan.bytes; recycleFiles += scan.fileCount;
+  }
+  const safeCandidates = [];
+  if (temp.bytes > 0) safeCandidates.push(temp);
+  if (recycleBytes > 0) safeCandidates.push({ id: 'recycle-bin', kind: 'recycle', label: 'Recycle Bin',
+    bytes: recycleBytes, fileCount: recycleFiles, roots: roots.recycleRoots });
+  for (const c of safeCandidates) largest.push({ id: c.id, label: c.label, bytes: c.bytes, fileCount: c.fileCount });
+  largest.sort((a, b) => b.bytes - a.bytes);
+  const planId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  cleanupPlans.set(planId, { at: Date.now(), disk, safeCandidates });
+  for (const [id, plan] of cleanupPlans) if (Date.now() - plan.at > 10 * 60 * 1000) cleanupPlans.delete(id);
+  const pub = (c) => ({ id: c.id, kind: c.kind || null, label: c.label, path: c.path || null,
+    bytes: c.bytes, fileCount: c.fileCount || 0, oldestDays: c.oldestDays || null });
+  return { ok: true, planId, disk, largest: largest.slice(0, 10),
+    safeCandidates: safeCandidates.map(pub),
+    reviewCandidates: reviewCandidates.sort((a, b) => b.bytes - a.bytes).slice(0, 8), partial };
+});
+ipcMain.handle('disk-cleanup-run', async (_e, payload = {}) => {
+  if (!healthGranted()) return { ok: false, error: 'permission-required' };
+  if (payload.confirmed !== true) return { ok: false, error: 'confirmation-required' };
+  const plan = cleanupPlans.get(String(payload.planId || ''));
+  if (!plan || Date.now() - plan.at > 10 * 60 * 1000) return { ok: false, error: 'plan-expired' };
+  const wanted = new Set(Array.isArray(payload.ids) ? payload.ids.map(String) : []);
+  const chosen = plan.safeCandidates.filter((c) => wanted.has(c.id));
+  if (!chosen.length) return { ok: false, error: 'nothing-selected' };
+  cleanupPlans.delete(String(payload.planId));
+  const before = await diskSpaceBytes(os.homedir());
+  const results = [];
+  const cutoff = Date.now() - 7 * 24 * 3600 * 1000;
+  for (const candidate of chosen) {
+    let deletedBytes = 0; let deleted = 0; let failed = 0;
+    if (candidate.kind === 'temp') {
+      const roots = candidate.roots.map((r) => path.resolve(r));
+      for (const file of candidate.files || []) {
+        const resolved = path.resolve(file.path);
+        if (!roots.some((r) => resolved === r || resolved.startsWith(r + path.sep))) { failed += 1; continue; }
+        try {
+          const st = await fs.promises.lstat(resolved);
+          if (!st.isFile() || st.isSymbolicLink() || st.mtimeMs >= cutoff) { failed += 1; continue; }
+          await fs.promises.unlink(resolved);
+          deleted += 1; deletedBytes += st.size;
+        } catch (_) { failed += 1; }
+      }
+    } else if (candidate.kind === 'recycle') {
+      if (process.platform === 'win32') {
+        const ok = await new Promise((resolve) => {
+          execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Clear-RecycleBin -DriveLetter ${path.parse(os.homedir()).root.replace(/[^A-Za-z]/g, '')} -Force -ErrorAction Stop`],
+            { timeout: 30000, windowsHide: true }, (err) => resolve(!err));
+        });
+        if (ok) { deleted = candidate.fileCount || 1; deletedBytes = candidate.bytes; } else failed = 1;
+      } else {
+        for (const root of candidate.roots || []) {
+          let entries = [];
+          try { entries = await fs.promises.readdir(root); } catch (_) { continue; }
+          for (const name of entries) {
+            const target = path.join(root, name);
+            try {
+              const st = await fs.promises.lstat(target);
+              if (st.isSymbolicLink()) { failed += 1; continue; }
+              await fs.promises.rm(target, { recursive: true, force: false });
+              deleted += 1; deletedBytes += st.isFile() ? st.size : 0;
+            } catch (_) { failed += 1; }
+          }
+        }
+        if (deleted && !deletedBytes) deletedBytes = candidate.bytes;
+      }
+    }
+    results.push({ id: candidate.id, label: candidate.label, ok: deleted > 0 && failed === 0,
+      partial: deleted > 0 && failed > 0, bytes: deletedBytes, deleted, failed });
+  }
+  const after = await diskSpaceBytes(os.homedir());
+  return { ok: true, before, after, freedBytes: before && after ? Math.max(0, after.freeBytes - before.freeBytes) : null, results };
 });
 
 function clampPosition(x, y, size) {

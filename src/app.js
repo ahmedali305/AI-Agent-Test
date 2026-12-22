@@ -37,6 +37,8 @@ const Languages = window.NemoLanguages;
 const CodeReview = window.NemoCodeReview;
 const AgentOS = window.NemoAgentOS;
 const DeviceHealth = window.NemoDeviceHealth;
+const DiskCleanup = window.NemoDiskCleanup;
+const Relevance = window.NemoRelevance;
 const EgyptCurricula = window.NemoEgyptCurricula;
 const MathPhysics = window.NemoMathPhysics;
 const Islamic = window.NemoIslamic;
@@ -991,6 +993,26 @@ async function deviceHealthReply() {
   if (!r || !r.ok) return rt('healthFailed', { reason: (r && r.error) || 'unknown' });
   return DeviceHealth.formatReport(r.metrics, currentReplyLang);
 }
+/* v0.9.3 disk cleanup follow-up (Ahmed): «المساحة قليلة عاوز حل»
+   gets cleanup analysis + safe cleanup after explicit confirmation,
+   never specs. Personal files are review-only. */
+async function diskCleanupReply() {
+  if (!window.desktop || !desktop.diskCleanupAnalyze) return rt('healthFailed', { reason: 'desktop-only' });
+  if (!(await ensureHealthPermission())) return rt('healthPermissionDenied');
+  const analysis = await desktop.diskCleanupAnalyze();
+  if (!analysis || !analysis.ok) return rt('healthFailed', { reason: (analysis && analysis.error) || 'unknown' });
+  const text = DiskCleanup.formatAnalysis(analysis, currentReplyLang);
+  const safe = (analysis.safeCandidates || []).filter((c) => c.bytes > 0);
+  if (!safe.length) return text;
+  const ok = await nemoConfirm(DiskCleanup.confirmText(analysis, currentReplyLang),
+    { yesLabel: DiskCleanup.labels(currentReplyLang).yes, danger: true });
+  if (!ok) return text + '\n\n' + DiskCleanup.labels(currentReplyLang).cancelled;
+  const result = await desktop.diskCleanupRun({
+    planId: analysis.planId, ids: safe.map((c) => c.id), confirmed: true,
+  });
+  if (!result || !result.ok) return text + '\n\n' + rt('healthFailed', { reason: (result && result.error) || 'unknown' });
+  return text + '\n\n' + DiskCleanup.formatResult(result, currentReplyLang);
+}
 async function syncHealthToggle() {
   const el = $('deviceHealthToggle');
   if (!el || !window.desktop || !desktop.deviceHealthPermission) return;
@@ -1039,7 +1061,7 @@ async function askBrain(agent, userText, imageDataUrl, priorHistory, onToken, so
     languageInstruction: Lang.instructionFor(replyLang || currentReplyLang),
     memoryContext: Library.memoryContext(AgentOS.rankMemories(memories, userText, 12)),
     sourceContext,
-  }) + (planText ? '\n\nInternal plan to follow (do not repeat it verbatim):\n' + planText : '') + (regenOpts ? '\n\n' + Regen.variationInstruction(
+  }) + '\n\n' + Relevance.instruction() + (planText ? '\n\nInternal plan to follow (do not repeat it verbatim):\n' + planText : '') + (regenOpts ? '\n\n' + Regen.variationInstruction(
     Lang.nameFor(replyLang || currentReplyLang), regenOpts.previousReply, regenOpts.strong) : '');
   const isVision = !!imageDataUrl;
   let result = await askWithFallback({
@@ -4355,6 +4377,13 @@ async function handleSend(userText, regenCtx = null) {
   }
   const scheduled = !image && !videos.length ? AgentOS.parseScheduledTask(text, Date.now()) : null;
   if (scheduled) { const list=loadTasks(); list.push({id:Date.now().toString(36),...scheduled}); saveTasks(list); renderTasks(); const reply=rt('taskSaved',{recurrence:scheduled.recurrence,title:scheduled.title}); await revealText(bubble,reply); finalizeAssistant(bubble,reply); sending=false; syncChatControls(); return; }
+  if (!image && !videos.length && DiskCleanup.isCleanupRequest(text, (priorHistory || []).map((m) => m.content || '').join(' '))) {
+    let reply;
+    try { reply = await diskCleanupReply(); }
+    catch (e) { reply = rt('healthFailed', { reason: String(e.message || e) }); }
+    await revealText(bubble, reply); finalizeAssistant(bubble, reply);
+    sending = false; syncChatControls(); return;
+  }
   if (!image && !videos.length && DeviceHealth.isHealthRequest(text)) {
     let reply;
     try { reply = await deviceHealthReply(); }
@@ -4485,7 +4514,8 @@ async function handleSend(userText, regenCtx = null) {
        (v0.6.2, no toggle); needsSearch still skips greetings/code/
        device questions that need no verification. */
     const Search = window.NemoSearch;
-    if (!image && (Search.needsSearch(text, agent.id) || Experts.EXPERTS.some((e) => e.id === agent.id)
+    if (!image && ((Search.needsSearch(text, agent.id) || Relevance.needsSources(text, agent.id))
+        || Experts.EXPERTS.some((e) => e.id === agent.id)
         || Encyclopedia.DOMAINS.some((e) => e.id === agent.id))) {
       if (!navigator.onLine) {
         meta = { sources: [], confidence: 'unverified' };
@@ -4569,6 +4599,33 @@ async function handleSend(userText, regenCtx = null) {
            (both garbled / retry empty), result stays the original. */
         if (guarded.kept === 'retry' && retryResult) result = retryResult;
         reply = guarded.text;
+        /* v0.9.3 relevance guard (Ahmed core): unrelated replies
+           (specs instead of solution, topic drift, code missing)
+           retry once with a corrective prompt; source fallback if
+           still drifting. Source chips meta is preserved. */
+        if (!image) {
+          const rel = Relevance.evaluate(text, reply, agent.id);
+          if (!rel.ok) {
+            try {
+              setWorkingStatus(bubble, rt('thinking'));
+              const again = await askBrain(agent,
+                Relevance.correctivePrompt(text, reply, Lang.nameFor(replyLang)),
+                null, priorHistory, onToken,
+                window.NemoSearch.buildSourceContext(sources), true,
+                null, replyLang, null, null, null);
+              const rel2 = Relevance.evaluate(text, again.text, agent.id);
+              if (again.text && (rel2.ok || rel2.score > rel.score)) {
+                result = again; reply = again.text;
+              } else {
+                const fb = Relevance.sourceFallback(text, sources, replyLang);
+                if (fb) reply = fb;
+              }
+            } catch (_) {
+              const fb = Relevance.sourceFallback(text, sources, replyLang);
+              if (fb) reply = fb;
+            }
+          }
+        }
         /* ↻ variation guard (v0.6.1, Ahmed): near-identical to the
            previous reply, or drifted to another language -> retry
            ONCE stronger (hotter + explicit variation + pinned lang),
