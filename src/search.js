@@ -74,10 +74,10 @@
   function confidenceFor(sources) {
     const ranked = rankSources(sources);
     const trustedFamilies = new Set(ranked.filter((s) => s.score >= 75).map((s) => familyOf(s.url)));
-    if (trustedFamilies.size >= 2) return { level: 'high', label: 'ثقة عالية', detail: 'مصادر موثوقة متعددة' };
-    if (trustedFamilies.size === 1 || ranked.length >= 2) return { level: 'medium', label: 'ثقة متوسطة', detail: 'مصدر موثوق واحد أو مصادر محدودة' };
-    if (ranked.length === 1) return { level: 'medium', label: 'ثقة متوسطة', detail: 'مصدر واحد' };
-    return { level: 'unverified', label: 'غير موثّق', detail: 'من غير تحقق من مصادر موثوقة' };
+    if (trustedFamilies.size >= 2) return { level: 'high', label: 'ثقة عالية', detail: 'مصادر موثوقة متعددة', detailCode: 'multi' };
+    if (trustedFamilies.size === 1 || ranked.length >= 2) return { level: 'medium', label: 'ثقة متوسطة', detail: 'مصدر موثوق واحد أو مصادر محدودة', detailCode: 'limited' };
+    if (ranked.length === 1) return { level: 'medium', label: 'ثقة متوسطة', detail: 'مصدر واحد', detailCode: 'single' };
+    return { level: 'unverified', label: 'غير موثّق', detail: 'من غير تحقق من مصادر موثوقة', detailCode: 'none' };
   }
 
   const CREATIVE = ['اكتب قصة', 'اكتب شعر', 'قصيدة عن', 'اكتب لي قصة', 'تخيل', 'write a story', 'write a poem', 'imagine'];

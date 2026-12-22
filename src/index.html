@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <button id="orb" class="orb hidden" title="اسحبني لأي مكان، أو اضغط للفتح" aria-label="افتح المساعد">
+  <button id="orb" class="orb hidden" data-i18n-title="orbTitle" data-i18n-aria="orbLabel" title="اسحبني لأي مكان، أو اضغط للفتح" aria-label="افتح المساعد">
     <img src="assets/icon.png" alt="" draggable="false" />
     <span class="orb-dot"></span>
   </button>
@@ -21,149 +21,191 @@
         </div>
         <div>
           <h1>Nemo AI</h1>
-          <p>Online + Offline</p>
-          <div class="net-status"><span id="netDot" class="net-dot on"></span><span id="netLabel">متصل</span>
-            <select id="headerMode" class="mode-select" aria-label="وضع العقول" title="وضع العقول">
-              <option value="auto">تلقائي</option><option value="cloud">سحابي فقط</option><option value="local">محلي فقط</option>
-            </select></div>
+          <p data-i18n="headerTagline">أونلاين + أوفلاين</p>
+          <div class="net-status"><span id="netDot" class="net-dot on"></span><span id="netLabel" data-i18n="netConnected">متصل</span>
+</div>
         </div>
       </div>
       <div class="header-actions">
-        <button id="settingsBtn" class="icon-btn" title="الإعدادات" aria-label="الإعدادات"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
-        <button id="collapseBtn" class="icon-btn" title="تصغير لأفاتار عائم" aria-label="تصغير لأفاتار عائم"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
-        <button id="closeBtn" class="icon-btn close-btn" title="إغلاق نهائي" aria-label="إغلاق نهائي"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <button id="settingsBtn" class="icon-btn" data-i18n-title="settings" data-i18n-aria="settings" title="الإعدادات" aria-label="الإعدادات"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+        <button id="collapseBtn" class="icon-btn" data-i18n-title="collapse" data-i18n-aria="collapse" title="تصغير لأفاتار عائم" aria-label="تصغير لأفاتار عائم"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+        <button id="closeBtn" class="icon-btn close-btn" data-i18n-title="close" data-i18n-aria="close" title="إغلاق نهائي" aria-label="إغلاق نهائي"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
     </header>
 
     <section id="settings" class="settings hidden">
-      <p class="hint">العقول بتتجرب بالترتيب من فوق لتحت. لو عقل وصل لحده اليومي (<bdi>429</bdi>) أو فشل، Nemo بيبدّل للي بعده تلقائيًا. حط كذا مفتاح مجاني + عقل محلي ويبقى عمليًا <bdi>unlimited</bdi>.</p>
-      <div id="brainsList" class="brains-list"></div>
-      <div class="add-brain-row">
-        <select id="presetSelect" aria-label="نوع العقل">
-          <option value="groq">Groq — سحابي مجاني</option>
-          <option value="gemini">Google Gemini — سحابي مجاني</option>
-          <option value="openrouter">OpenRouter — سحابي</option>
-          <option value="openai">OpenAI — سحابي</option>
-          <option value="ollama">Ollama — محلي Offline (بدون مفتاح)</option>
-          <option value="custom">مخصص</option>
-        </select>
-        <button type="button" id="addBrainBtn" class="secondary-btn">+ ضيف عقل</button>
+      <nav class="settings-tabs" role="tablist" data-i18n-aria="settings" aria-label="الإعدادات">
+        <button type="button" class="settings-tab active" role="tab" aria-selected="true" data-settings-tab="language"><span class="tab-icon" aria-hidden="true">🌐</span><span data-i18n="appLanguage">لغة البرنامج</span></button>
+        <button type="button" class="settings-tab" role="tab" aria-selected="false" data-settings-tab="brains"><span class="tab-icon" aria-hidden="true">🧠</span><span data-i18n="sectionBrains">العقول</span></button>
+        <button type="button" class="settings-tab" role="tab" aria-selected="false" data-settings-tab="mic"><span class="tab-icon" aria-hidden="true">🎙️</span><span data-i18n="sectionMicrophone">المايكروفون</span></button>
+        <button type="button" class="settings-tab" role="tab" aria-selected="false" data-settings-tab="general"><span class="tab-icon" aria-hidden="true">⚙️</span><span data-i18n="sectionGeneral">عام</span></button>
+        <button type="button" class="settings-tab" role="tab" aria-selected="false" data-settings-tab="data"><span class="tab-icon" aria-hidden="true">💾</span><span data-i18n="sectionData">البيانات</span></button>
+      </nav>
+      <div class="settings-scroll">
+        <div class="settings-card" data-settings-section="language">
+          <h3 class="settings-card-title"><span class="card-icon" aria-hidden="true">🌐</span><span data-i18n="appLanguage">لغة البرنامج</span></h3>
+          <select id="appLanguage" data-i18n-aria="appLanguage" aria-label="لغة البرنامج"></select>
+        </div>
+
+        <div class="settings-card" data-settings-section="brains">
+          <h3 class="settings-card-title"><span class="card-icon" aria-hidden="true">🧠</span><span data-i18n="sectionBrains">العقول</span></h3>
+          <label><span data-i18n="modeLabel">وضع العقول</span>
+            <select id="headerMode" data-i18n-aria="modeLabel" aria-label="وضع العقول">
+              <option value="auto" data-i18n="modeAuto">تلقائي</option>
+              <option value="cloud" data-i18n="modeCloud">سحابي فقط</option>
+              <option value="local" data-i18n="modeLocal">محلي فقط</option>
+            </select>
+          </label>
+          <p class="hint" data-i18n-html="brainsHint"></p>
+          <div id="brainsList" class="brains-list"></div>
+          <div class="add-brain-row">
+            <select id="presetSelect" data-i18n-aria="brainTypeLabel" aria-label="نوع العقل">
+              <option value="groq" data-i18n="presetGroq">Groq — سحابي مجاني</option>
+              <option value="gemini" data-i18n="presetGemini">Google Gemini — سحابي مجاني</option>
+              <option value="openrouter" data-i18n="presetOpenrouter">OpenRouter — سحابي</option>
+              <option value="openai" data-i18n="presetOpenai">OpenAI — سحابي</option>
+              <option value="ollama" data-i18n="presetOllama">Ollama — محلي Offline (بدون مفتاح)</option>
+              <option value="custom" data-i18n="presetCustom">مخصص</option>
+            </select>
+            <button type="button" id="addBrainBtn" class="secondary-btn" data-i18n="addBrain">+ ضيف عقل</button>
+          </div>
+          <p class="hint" data-i18n-html="keysHint"></p>
+        </div>
+
+        <div class="settings-card" data-settings-section="mic">
+          <h3 class="settings-card-title"><span class="card-icon" aria-hidden="true">🎙️</span><span data-i18n="sectionMicrophone">المايكروفون</span></h3>
+          <label><span data-i18n="micLanguage">لغة المايك</span>
+            <select id="micLanguage" data-i18n-aria="micLanguage" aria-label="لغة المايك">
+              <option value="auto" data-i18n="micLanguageAuto">تلقائي — يكتشف اللغة</option>
+              <option value="ar" data-i18n="micLanguageArabic">عربي</option>
+              <option value="en">English</option>
+              <option value="fr">Français</option>
+              <option value="es">Español</option>
+              <option value="de">Deutsch</option>
+            </select>
+          </label>
+          <label><span data-i18n="micEngine">محرك المايك</span>
+            <select id="micEngine" data-i18n-aria="micEngine" aria-label="محرك المايك">
+              <option value="auto" data-i18n="micEngineAuto">تلقائي (سحابي لو فيه مفتاح، وإلا محلي)</option>
+              <option value="local" data-i18n="micEngineLocal">محلي على جهازي — من غير مفتاح، Offline</option>
+              <option value="cloud" data-i18n="micEngineCloud">سحابي — Groq/OpenAI Whisper</option>
+            </select>
+          </label>
+          <label><span data-i18n="micQuality">جودة المايك المحلي</span>
+            <select id="micQuality" data-i18n-aria="micQuality" aria-label="جودة المايك المحلي">
+              <option value="high" data-i18n="micQualityHigh">دقة عالية — الأفضل للعربي واللهجات (تنزيل مرة واحدة ~1.1GB، أبطأ شوية)</option>
+              <option value="fast" data-i18n="micQualityFast">سريع — أخف على الجهاز (تنزيل مرة واحدة ~250MB، دقة أقل)</option>
+            </select>
+          </label>
+          <p class="hint" data-i18n-html="micHint"></p>
+        </div>
+
+        <div class="settings-card" data-settings-section="general">
+          <h3 class="settings-card-title"><span class="card-icon" aria-hidden="true">⚙️</span><span data-i18n="sectionGeneral">عام</span></h3>
+          <label><span data-i18n="openBehavior">عند فتح التطبيق</span>
+            <select id="openBehavior" data-i18n-aria="openBehavior" aria-label="عند فتح التطبيق">
+              <option value="new" data-i18n="openNew">محادثة جديدة</option>
+              <option value="last" data-i18n="openLast">آخر محادثة</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="settings-card" data-settings-section="data">
+          <h3 class="settings-card-title"><span class="card-icon" aria-hidden="true">💾</span><span data-i18n="sectionData">البيانات</span></h3>
+          <div class="library">
+            <h2 data-i18n="memoriesTitle">ذاكرتي الشخصية</h2>
+            <p class="hint" data-i18n="memoriesHint"></p>
+            <div id="memoriesList" class="library-list"></div>
+            <button type="button" id="clearMemories" class="secondary-btn danger-btn" data-i18n="clearMemories">امسح كل الذكريات</button>
+
+            <h2 data-i18n="promptsTitle">مكتبة البرومبتات</h2>
+            <p class="hint" data-i18n="promptsHint"></p>
+            <div class="add-prompt-row">
+              <input id="newPromptText" type="text" data-i18n-placeholder="newPromptPlaceholder" placeholder="اكتب برومبت تحفظه..." />
+              <button type="button" id="addPromptBtn" class="secondary-btn" data-i18n="addPrompt">+ احفظ</button>
+            </div>
+            <div id="promptsList" class="library-list"></div>
+
+            <h2 data-i18n="exportTitle">تصدير / استيراد بياناتي</h2>
+            <p class="hint" data-i18n-html="exportHint"></p>
+            <div class="export-row">
+              <button type="button" id="exportBtn" class="secondary-btn" data-i18n="exportBtn">⬇ تصدير</button>
+              <label class="secondary-btn import-label"><span data-i18n="importBtn">⬆ استيراد</span><input id="importInput" type="file" accept="application/json,.json" hidden /></label>
+            </div>
+          </div>
+        </div>
       </div>
-      <p class="hint">المفاتيح بتتحفظ على جهازك بس. العقل المحلي محتاج Ollama مثبت وشغال، ونموذج زي <bdi>qwen2.5:3b</bdi> (الأفضل للعربي) أو <bdi>llama3.2:3b</bdi>.</p>
-      <label>لغة المايك
-        <select id="micLanguage" aria-label="لغة المايك">
-          <option value="auto">تلقائي — يكتشف اللغة</option>
-          <option value="ar">عربي</option>
-          <option value="en">English</option>
-          <option value="fr">Français</option>
-          <option value="es">Español</option>
-          <option value="de">Deutsch</option>
-        </select>
-      </label>
-      <label>محرك المايك
-        <select id="micEngine" aria-label="محرك المايك">
-          <option value="auto">تلقائي (سحابي لو فيه مفتاح، وإلا محلي)</option>
-          <option value="local">محلي على جهازي — من غير مفتاح، Offline</option>
-          <option value="cloud">سحابي — Groq/OpenAI Whisper</option>
-        </select>
-      </label>
-      <label>جودة المايك المحلي
-        <select id="micQuality" aria-label="جودة المايك المحلي">
-          <option value="high">دقة عالية — الأفضل للعربي واللهجات (تنزيل مرة واحدة ~1.1GB، أبطأ شوية)</option>
-          <option value="fast">سريع — أخف على الجهاز (تنزيل مرة واحدة ~250MB، دقة أقل)</option>
-        </select>
-      </label>
-      <label>عند فتح التطبيق
-        <select id="openBehavior" aria-label="عند فتح التطبيق">
-          <option value="new">محادثة جديدة</option>
-          <option value="last">آخر محادثة</option>
-        </select>
-      </label>
-      <p class="hint">المايك بيفهم حوالي 100 لغة تلقائيًا بـ<bdi>Whisper</bdi> — اتكلم بأي لغة وهو يكتشفها، ولو بتتكلم عربي بمصطلحات إنجليزي اختار «عربي» عشان تتكتب زي ما نطقتها. المحرك المحلي بيشتغل على جهازك من غير أي مفتاح (بينزّل نموذج السمع مرة واحدة أول مرة حسب الجودة المختارة، وبعدها <bdi>Offline</bdi>)، والسحابي بيستخدم نفس مفتاح <bdi>Groq</bdi> المجاني بتاع العقل وأدق خصوصًا في اللغات النادرة. الدقة بتختلف حسب اللغة واللهجة.</p>
-      <button id="saveSettings" class="primary-btn">حفظ الإعدادات</button>
-
-      <div class="library">
-        <h2>ذاكرتي الشخصية</h2>
-        <p class="hint">قول «احفظ إن…» في الشات وأنا أفتكرها في كل محادثة. الحفظ صريح بس — مش بحفظ حاجة من كلامك العادي لوحدي. بياناتك على جهازك انت بس.</p>
-        <div id="memoriesList" class="library-list"></div>
-        <button type="button" id="clearMemories" class="secondary-btn danger-btn">امسح كل الذكريات</button>
-
-        <h2>مكتبة البرومبتات</h2>
-        <p class="hint">احفظ برومبت بـ«احفظ البرومبت ده: …» أو من هنا، ودوس عليه عشان يتحط في خانة الكتابة.</p>
-        <div class="add-prompt-row">
-          <input id="newPromptText" type="text" placeholder="اكتب برومبت تحفظه..." />
-          <button type="button" id="addPromptBtn" class="secondary-btn">+ احفظ</button>
-        </div>
-        <div id="promptsList" class="library-list"></div>
-
-        <h2>تصدير / استيراد بياناتي</h2>
-        <p class="hint">ملف JSON واحد لبياناتك وإعداداتك — <b>من غير مفاتيح API أبدًا</b>، هتحتاج تدخلها تاني على الجهاز&nbsp;الجديد.</p>
-        <div class="export-row">
-          <button type="button" id="exportBtn" class="secondary-btn">⬇ تصدير</button>
-          <label class="secondary-btn import-label">⬆ استيراد<input id="importInput" type="file" accept="application/json,.json" hidden /></label>
-        </div>
+      <div class="settings-footer">
+        <button id="saveSettings" class="primary-btn" data-i18n="saveSettings">حفظ الإعدادات</button>
       </div>
     </section>
 
-    <section class="chats-bar" aria-label="المحادثات">
-      <button type="button" id="newChatBtn" class="new-chat-btn" title="افتح محادثة جديدة">+ محادثة جديدة</button>
-      <button type="button" id="searchToggle" class="chats-toggle search-toggle" aria-pressed="true" aria-label="بحث المصادر الموثوقة" title="بحث المصادر الموثوقة">
+    <section class="chats-bar" data-i18n-aria="chatsBarLabel" aria-label="المحادثات">
+      <button type="button" id="newChatBtn" class="new-chat-btn" data-i18n="newChat" data-i18n-title="newChatTitle" title="افتح محادثة جديدة">+ محادثة جديدة</button>
+      <button type="button" id="searchToggle" class="chats-toggle search-toggle" aria-pressed="true" data-i18n-aria="searchToggle" data-i18n-title="searchToggle" aria-label="بحث المصادر الموثوقة" title="بحث المصادر الموثوقة">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
       </button>
-      <button type="button" id="chatsToggle" class="chats-toggle" aria-expanded="false" title="المحادثات المحفوظة">
+      <button type="button" id="chatsToggle" class="chats-toggle" aria-expanded="false" data-i18n-title="chatsSaved" title="المحادثات المحفوظة">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-        <span>المحادثات</span><span id="chatsCount" class="chats-count">0</span>
+        <span data-i18n="chats">المحادثات</span><span id="chatsCount" class="chats-count">0</span>
       </button>
     </section>
 
     <div class="panel-body">
-    <aside id="chatsPanel" class="chats-drawer" aria-label="قائمة المحادثات المحفوظة" aria-hidden="true" inert>
+    <aside id="chatsPanel" class="chats-drawer" data-i18n-aria="drawerLabel" aria-label="قائمة المحادثات المحفوظة" aria-hidden="true" inert>
       <div class="chats-drawer-inner">
-        <p class="chats-drawer-title">المحادثات المحفوظة</p>
+        <p class="chats-drawer-title" data-i18n="chatsSaved">المحادثات المحفوظة</p>
         <div id="chatsList" class="chats-list"></div>
-        <p class="hint chats-hint">المحادثات بتتحفظ على جهازك بس. دوس على محادثة عشان تفتحها.</p>
+        <p class="hint chats-hint" data-i18n="drawerHint">المحادثات بتتحفظ على جهازك بس. دوس على محادثة عشان تفتحها.</p>
       </div>
     </aside>
 
     <div class="chat-column">
-    <section class="agents-bar" aria-label="الـAgents">
-      <span class="agents-label">Agents</span>
+    <section class="agents-bar" data-i18n-aria="agentsLabel" aria-label="Agents">
+      <span class="agents-label" data-i18n="agentsLabel">Agents</span>
       <div id="agentChips" class="agent-chips">
-        <span class="chip chip-main">المدير</span>
+        <span class="chip chip-main" data-i18n="manager">المدير</span>
       </div>
     </section>
 
     <section id="messages" class="messages" aria-live="polite">
       <div id="emptyHint" class="empty-hint">
         <img src="assets/icon.png" alt="" draggable="false" />
-        <p>اسألني عن أي حاجة، بأي لغة.<br />مونتاج، جرافيك، PDF، كود، شرح، أو حالة جهازك.</p>
+        <p class="welcome-title" data-i18n="welcomeTitle">أهلاً، أنا نيمو</p>
+        <p class="welcome-subtitle" data-i18n="welcomeSubtitle">مساعدك الشخصي</p>
       </div>
     </section>
 
     <div id="imagePreview" class="image-preview hidden">
-      <img id="previewImg" alt="الصورة المرفقة" />
-      <button id="removeImage" aria-label="شيل الصورة">×</button>
+      <img id="previewImg" data-i18n-alt="attachedImageAlt" alt="الصورة المرفقة" />
+      <video id="previewVideo" class="hidden" muted playsinline preload="metadata" data-i18n-aria="attachedVideoAlt" aria-label="الفيديو المرفق"></video>
+      <button id="downloadPreviewImage" class="preview-download" data-i18n-title="downloadImage" data-i18n-aria="downloadImage" title="نزّل الصورة على جهازك" aria-label="نزّل الصورة على جهازك"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg></button>
+      <button id="removeImage" data-i18n-aria="removeImage" aria-label="شيل الصورة">×</button>
     </div>
 
     <div id="micStatus" class="mic-status hidden" role="status" aria-live="polite">
       <span class="mic-dot" aria-hidden="true"></span>
       <span id="micStatusText" class="mic-status-text"></span>
       <span id="micTimer" class="mic-timer" dir="ltr"></span>
+      <button type="button" id="micPauseBtn" class="mic-ctl hidden" data-i18n-title="micPauseTitle" data-i18n-aria="micPauseLabel" title="إيقاف مؤقت — كمّل تسجيل بعدها" aria-label="إيقاف التسجيل مؤقتًا"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+      <button type="button" id="micCancelBtn" class="mic-ctl mic-ctl-cancel hidden" data-i18n-title="micCancelTitle" data-i18n-aria="micCancelLabel" title="إلغاء التسجيل (Esc)" aria-label="إلغاء التسجيل"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
 
     <form id="composer" class="composer">
-      <button type="button" id="micBtn" class="round-btn" title="اتكلم بالمايك" aria-label="اتكلم بالمايك" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></button>
-      <label class="round-btn" title="ارفع صورة" aria-label="ارفع صورة" tabindex="0" id="imageLabel">
+      <button type="button" id="micBtn" class="round-btn" data-i18n-title="micSpeak" data-i18n-aria="micSpeak" title="اتكلم بالمايك" aria-label="اتكلم بالمايك" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></button>
+      <label class="round-btn" data-i18n-title="uploadVideo" data-i18n-aria="uploadVideo" title="ارفع صورة أو فيديو" aria-label="ارفع صورة أو فيديو" tabindex="0" id="imageLabel">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></svg>
-        <input id="imageInput" type="file" accept="image/*" hidden />
+        <input id="imageInput" type="file" accept="image/*,video/*,audio/*" multiple hidden />
       </label>
-      <textarea id="input" rows="1" placeholder="اسألني أي حاجة، بأي لغة..."></textarea>
-      <button type="submit" id="sendBtn" class="send-btn" aria-label="ابعت">↑</button>
+      <textarea id="input" rows="1" data-i18n-placeholder="composerPlaceholder" placeholder="اسألني أي حاجة…"></textarea>
+      <button type="submit" id="sendBtn" class="send-btn" data-i18n-aria="send" aria-label="ابعت">↑</button>
     </form>
     </div>
     </div>
   </main>
 
+  <script src="i18n.js"></script>
+  <script src="langdetect.js"></script>
   <script src="brains.js"></script>
   <script src="chats.js"></script>
   <script src="search.js"></script>
@@ -171,6 +213,12 @@
   <script src="code-agent.js"></script>
   <script src="identity.js"></script>
   <script src="voice.js"></script>
+  <script src="images.js"></script>
+  <script src="imagegen.js"></script>
+  <script src="video.js"></script>
+  <script src="clipboard-menu.js"></script>
+  <script src="regen.js"></script>
+  <script src="vendor/lame.min.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

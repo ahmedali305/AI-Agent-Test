@@ -2,9 +2,12 @@
 /* Nemo AI chats core: multiple saved conversations, local only.
    Pure logic (no DOM) so it is unit-testable in Node, like brains.js.
    Storage shape (localStorage key nemo_chats_v1):
-     { chats: [{id,title,createdAt,updatedAt,agents:[agentId],
+     { chats: [{id,title,createdAt,updatedAt,pinned,pinnedAt,
+                 agents:[agentId],
                  messages:[{role:'user'|'assistant'|'system', text, ts}]}],
        activeId }
+   pinned/pinnedAt (v0.4.8): pinned chats sort to the top of the
+   saved list. Old chats without the fields migrate to unpinned.
    Attached images are NOT stored as base64 (would blow the ~5MB
    localStorage quota fast); the message text carries a '[صورة مرفقة]'
    note instead. The live image still goes to the cloud brain once. */
@@ -25,7 +28,7 @@
   }
 
   function createChat(now = Date.now()) {
-    return { id: makeId(now), title: 'محادثة جديدة', createdAt: now, updatedAt: now, agents: [], messages: [] };
+    return { id: makeId(now), title: 'محادثة جديدة', createdAt: now, updatedAt: now, pinned: false, pinnedAt: null, agents: [], messages: [] };
   }
 
   function titleFromText(text) {
@@ -66,7 +69,7 @@
     const sorted = [...chats].sort((a, b) => b.updatedAt - a.updatedAt);
     const keep = new Set();
     for (const c of sorted) {
-      if (keep.size < max || c.id === activeId) keep.add(c.id);
+      if (keep.size < max || c.id === activeId || c.pinned) keep.add(c.id);
     }
     for (let i = chats.length - 1; i >= 0; i -= 1) {
       if (!keep.has(chats[i].id)) { chats.splice(i, 1); pruned += 1; }
@@ -84,6 +87,8 @@
       title: typeof c.title === 'string' && c.title ? c.title : 'محادثة جديدة',
       createdAt: c.createdAt || c.updatedAt || Date.now(),
       updatedAt: c.updatedAt || c.createdAt || Date.now(),
+      pinned: c.pinned === true,
+      pinnedAt: c.pinned === true && Number.isFinite(c.pinnedAt) ? c.pinnedAt : null,
       agents: Array.isArray(c.agents) ? c.agents.filter((a) => typeof a === 'string') : [],
       messages: c.messages
         .filter((m) => m && ['user', 'assistant', 'system'].includes(m.role))
@@ -136,7 +141,7 @@
       } catch (err) {
         // Drop the oldest non-active chat and retry; give up cleanly.
         const candidates = state.chats
-          .filter((c) => c.id !== state.activeId)
+          .filter((c) => c.id !== state.activeId && !c.pinned)
           .sort((a, b) => a.updatedAt - b.updatedAt);
         if (!candidates.length) return { ok: false, pruned, error: err };
         const dropId = candidates[0].id;
@@ -169,6 +174,34 @@
     return createChat(now);
   }
 
+  /* Saved-list order (v0.4.8): pinned first (most recently pinned
+     first), then the rest by recent activity. Unpinning returns a
+     chat to its normal activity position. Pure — returns a copy. */
+  function sortChats(chats) {
+    return [...(chats || [])].sort((a, b) => {
+      const aPinned = a.pinned === true;
+      const bPinned = b.pinned === true;
+      if (aPinned !== bPinned) return aPinned ? -1 : 1;
+      if (aPinned && bPinned) {
+        const byPin = (b.pinnedAt || b.updatedAt || 0) - (a.pinnedAt || a.updatedAt || 0);
+        if (byPin) return byPin;
+      }
+      return (b.updatedAt || 0) - (a.updatedAt || 0);
+    });
+  }
+
+  /* Toggle pin. Deliberately does NOT touch updatedAt: pinning is
+     organization, not activity, so unpin restores the exact normal
+     position and export/import merge (newer updatedAt wins) is not
+     fooled. Returns the chat, or null when id is unknown. */
+  function togglePin(state, id, now = Date.now()) {
+    const chat = (state.chats || []).find((c) => c.id === id);
+    if (!chat) return null;
+    chat.pinned = chat.pinned !== true;
+    chat.pinnedAt = chat.pinned ? now : null;
+    return chat;
+  }
+
   function deleteChat(state, id) {
     const before = state.chats.length;
     state.chats = state.chats.filter((c) => c.id !== id);
@@ -188,6 +221,7 @@
     STORAGE_KEY, MAX_CHATS, MAX_MESSAGES, TITLE_MAX,
     createChat, titleFromText, addMessage, noteAgent,
     pruneChats, loadState, saveState, deleteChat, historyFor,
+    normalizeChat, sortChats, togglePin,
     normalizeOpenBehavior, pickInitialChat,
   };
 });

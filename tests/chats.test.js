@@ -175,4 +175,80 @@ check('side drawer structure: select closes, delete does not (v0.4.6)', () => {
     'Esc closes the drawer');
 });
 
+
+check('pinned chats sort first, unpin restores normal order (v0.4.8)', () => {
+  const mk = (id, updatedAt, pinned = false, pinnedAt = null) => ({
+    id, title: id, createdAt: updatedAt, updatedAt, pinned, pinnedAt,
+    agents: [], messages: [{ role: 'user', text: id, ts: updatedAt }],
+  });
+  const chats = [mk('newest', 300), mk('old-pinned', 100, true, 500), mk('mid', 200)];
+  assert.deepStrictEqual(C.sortChats(chats).map((c) => c.id),
+    ['old-pinned', 'newest', 'mid'], 'pinned beats recency');
+  const two = [mk('a', 100, true, 400), mk('b', 50, true, 600), mk('c', 999)];
+  assert.deepStrictEqual(C.sortChats(two).map((c) => c.id), ['b', 'a', 'c'],
+    'within pinned: most recently pinned first');
+  const state = { chats: [mk('x', 100), mk('y', 200)], activeId: 'y' };
+  const toggled = C.togglePin(state, 'x', 1000);
+  assert.strictEqual(toggled.pinned, true);
+  assert.strictEqual(toggled.pinnedAt, 1000);
+  assert.strictEqual(toggled.updatedAt, 100, 'pinning is not activity');
+  assert.deepStrictEqual(C.sortChats(state.chats).map((c) => c.id), ['x', 'y']);
+  C.togglePin(state, 'x', 2000);
+  assert.strictEqual(state.chats[0].pinned, false);
+  assert.strictEqual(state.chats[0].pinnedAt, null);
+  assert.deepStrictEqual(C.sortChats(state.chats).map((c) => c.id), ['y', 'x'],
+    'unpin returns to activity order');
+  assert.strictEqual(C.togglePin(state, 'missing'), null);
+});
+
+check('pin migration + persistence + export/import (v0.4.8)', () => {
+  const Library = require('../src/library.js');
+  // Old saved chat without pinned fields migrates to unpinned
+  const storage = memStorage();
+  storage.setItem(C.STORAGE_KEY, JSON.stringify({
+    chats: [{ id: 'old1', title: 'قديمة', createdAt: 1, updatedAt: 2, agents: [],
+      messages: [{ role: 'user', text: 'سلام', ts: 2 }] }],
+    activeId: 'old1',
+  }));
+  const loaded = C.loadState(storage);
+  assert.strictEqual(loaded.chats[0].pinned, false, 'migration: unpinned default');
+  assert.strictEqual(loaded.chats[0].pinnedAt, null);
+  // Pin, persist, reload
+  C.togglePin(loaded, 'old1', 5000);
+  C.saveState(storage, loaded);
+  const reloaded = C.loadState(storage);
+  assert.strictEqual(reloaded.chats[0].pinned, true, 'pin persists in localStorage');
+  assert.strictEqual(reloaded.chats[0].pinnedAt, 5000);
+  // Export carries the flag; import normalize preserves it
+  const data = Library.buildExport({
+    chats: reloaded.chats, memories: [], prompts: [], settings: { brains: [] },
+  });
+  assert.strictEqual(data.chats[0].pinned, true, 'export preserves pinned');
+  const imported = data.chats.map((c) => C.normalizeChat(c));
+  assert.strictEqual(imported[0].pinned, true, 'import preserves pinned');
+  assert.strictEqual(imported[0].pinnedAt, 5000);
+  // Pinned chats are never pruned
+  const many = Array.from({ length: 55 }, (_, i) => ({
+    id: `c${i}`, title: `c${i}`, createdAt: i, updatedAt: i,
+    pinned: i === 0, pinnedAt: i === 0 ? 9999 : null, agents: [],
+    messages: [{ role: 'user', text: 'x', ts: i }],
+  }));
+  C.pruneChats(many, 'c54', 50);
+  assert.ok(many.some((c) => c.id === 'c0'), 'oldest pinned survives pruning');
+});
+
+check('pin button wiring: no open/switch/close on toggle (v0.4.8)', () => {
+  const fs = require('fs');
+  const app = fs.readFileSync(__dirname + '/../src/app.js', 'utf8');
+  assert.ok(app.includes("pin.title = chat.pinned ? t('unpin') : t('pin')"),
+    'pin tooltips via i18n');
+  assert.ok(app.includes('Chats.togglePin(chatState, chat.id)'), 'toggle wired');
+  const pinBlock = app.slice(app.indexOf("pin.addEventListener('click'"));
+  assert.ok(pinBlock.indexOf('e.stopPropagation()') < pinBlock.indexOf('togglePin'),
+    'pin click cannot select the chat');
+  assert.ok(!pinBlock.slice(0, 400).includes('setChatsPanelOpen'),
+    'pin toggle does not close the drawer');
+  assert.ok(app.includes('Chats.sortChats(saved)'), 'drawer renders pinned-first');
+});
+
 console.log(`\n${passed}/${passed} chats tests passed`);

@@ -1,5 +1,5 @@
 'use strict';
-/* Nemo AI voice input (v0.4.5): record locally with MediaRecorder,
+/* Nemo AI voice input (v0.4.8): record locally with MediaRecorder,
    transcribe with multilingual Whisper (~100 languages, auto-detect
    by default) — either locally on the device (Electron main process,
    see local-whisper.js; works with zero keys, offline after a
@@ -438,7 +438,7 @@
      marks the take cancelled; onstop then discards it. */
   function micStopDecision(state, cancel = false) {
     if (state === 'requesting') return { action: 'cancel-request', nextState: 'idle' };
-    if (state === 'recording') return { action: 'stop', nextState: 'stopping' };
+    if (state === 'recording' || state === 'paused') return { action: 'stop', nextState: 'stopping' };
     if (state === 'stopping') {
       return cancel
         ? { action: 'cancel-stopping', nextState: 'stopping' }
@@ -461,6 +461,113 @@
     const base = String(baseText || '');
     if (!shown) return base;
     return base ? `${base.replace(/\s$/, '')} ${shown}` : shown;
+  }
+
+
+  /* ---- Live partial transcription (v0.4.8) ----
+     Local Whisper is chunk-based, not true streaming: while recording
+     we periodically transcribe the audio-so-far with the FAST small
+     model and show it in the composer as a provisional draft, so the
+     user sees whether it is hearing correctly BEFORE stopping. The
+     final transcription (selected quality/engine) replaces the draft.
+     Scheduler invariants (pure, unit-tested): at most one partial in
+     flight; a new partial needs enough NEW audio since the last one
+     started; paused recording never schedules; the first detected
+     language locks for later partials + final (no flip-flop), while
+     an explicit user language is always respected. */
+  const PARTIAL_MIN_AUDIO_MS = 1800; // v0.4.9: first draft after ~1.8s (was 3s + load + inference = nothing visible)
+  const PARTIAL_MIN_NEW_MS = 1500;   // then only with >=1.5s of new audio
+  function createPartialScheduler({ minAudioMs = PARTIAL_MIN_AUDIO_MS,
+    minNewMs = PARTIAL_MIN_NEW_MS } = {}) {
+    let inFlight = false;
+    let lastStartedAudioMs = -Infinity;
+    let lockedLanguage = null;
+    let unavailable = false;
+    return {
+      shouldRun({ audioMs = 0, paused = false } = {}) {
+        if (inFlight || unavailable || paused) return false;
+        if (audioMs < minAudioMs) return false;
+        return audioMs - lastStartedAudioMs >= minNewMs;
+      },
+      begin(audioMs = 0) {
+        if (inFlight) return false;
+        inFlight = true;
+        lastStartedAudioMs = audioMs;
+        return true;
+      },
+      end(detectedLanguage = null) {
+        inFlight = false;
+        const lang = normalizeLanguage(detectedLanguage);
+        if (!lockedLanguage && lang !== 'auto') lockedLanguage = lang;
+        return lockedLanguage;
+      },
+      fail() { inFlight = false; },
+      markUnavailable() { inFlight = false; unavailable = true; },
+      isInFlight: () => inFlight,
+      isUnavailable: () => unavailable,
+      lockedLanguage: () => lockedLanguage,
+      /* Language to send for the next partial / the final pass. */
+      languageFor(requested) {
+        const req = normalizeLanguage(requested);
+        if (req !== 'auto') return req;
+        return lockedLanguage || 'auto';
+      },
+      reset() {
+        inFlight = false;
+        lastStartedAudioMs = -Infinity;
+        lockedLanguage = null;
+        unavailable = false;
+      },
+    };
+  }
+  /* Composer text while a live draft is showing: pre-recording base
+     text + provisional partial, replaced wholesale on every partial
+     (never appended twice). Cancel restores the base exactly. */
+  function composePartialText(baseText, partialText) {
+    const base = String(baseText || '');
+    const partial = String(partialText || '').trim();
+    if (!partial) return base;
+    return base && !/\s$/.test(base) ? `${base} ${partial}` : base + partial;
+  }
+  /* Recording clock that excludes paused time (pure, unit-tested).
+     now values are injected so tests control time. */
+  function createRecordingTimer() {
+    let accumulatedMs = 0;
+    let segmentStartedAt = null;
+    return {
+      start(now) { accumulatedMs = 0; segmentStartedAt = now; },
+      pause(now) {
+        if (segmentStartedAt === null) return;
+        accumulatedMs += Math.max(0, now - segmentStartedAt);
+        segmentStartedAt = null;
+      },
+      resume(now) { if (segmentStartedAt === null) segmentStartedAt = now; },
+      elapsed(now) {
+        return accumulatedMs
+          + (segmentStartedAt === null ? 0 : Math.max(0, now - segmentStartedAt));
+      },
+      isPaused: () => segmentStartedAt === null,
+      reset() { accumulatedMs = 0; segmentStartedAt = null; },
+    };
+  }
+  /* Downsample mono PCM (any rate) to 16kHz for Whisper partials.
+     Simple averaging decimation — plenty for a draft transcript. */
+  function downsampleTo16k(samples, sampleRate) {
+    const input = samples instanceof Float32Array
+      ? samples : Float32Array.from(samples || []);
+    if (!input.length || !sampleRate || sampleRate === 16000) return input;
+    if (sampleRate < 16000) return input; // never invent samples
+    const ratio = sampleRate / 16000;
+    const outLength = Math.floor(input.length / ratio);
+    const out = new Float32Array(outLength);
+    for (let i = 0; i < outLength; i += 1) {
+      const start = Math.floor(i * ratio);
+      const end = Math.min(input.length, Math.floor((i + 1) * ratio));
+      let sum = 0;
+      for (let j = start; j < end; j += 1) sum += input[j];
+      out[i] = sum / Math.max(1, end - start);
+    }
+    return out;
   }
 
   /* Engine selection. 'auto' (default): cloud Whisper only when a
@@ -518,5 +625,8 @@
     assessRecording, transcribeAudio,
     MIC_ENGINES, normalizeMicEngine, selectMicEngine,
     MIC_QUALITIES, normalizeMicQuality,
+    PARTIAL_MIN_AUDIO_MS, PARTIAL_MIN_NEW_MS,
+    createPartialScheduler, composePartialText, createRecordingTimer,
+    downsampleTo16k,
   };
 });

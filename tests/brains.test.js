@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('assert');
-const { selectBrains, askWithFallback, PRESETS } = require('../src/brains.js');
+const { selectBrains, askWithFallback, PRESETS, visionBrains, visionModelFor,
+  pickOllamaVisionModel, ollamaTagsUrl, detectOllamaVisionModel, probeOllamaVision, failureReasonCode, sanitizeProviderDetail, providerDetailFromBody } = require('../src/brains.js');
 
 const cloud1 = { name: 'Groq', kind: 'cloud', baseUrl: 'https://api.groq.com/openai/v1', model: 'm1', apiKey: 'test-key-1' };
 const cloud2 = { name: 'Gemini', kind: 'cloud', baseUrl: 'https://example.com/v1', model: 'm2', apiKey: 'test-key-2' };
@@ -93,6 +94,74 @@ const errRes = (status) => ({ ok: false, status, json: async () => ({}), text: a
     (e) => e.streamInterrupted === true && e.partialText === 'جزء');
   assert.strictEqual(calls10, 1, 'must not try another brain mid-message');
   console.log('PASS 10: mid-stream failure aborts with partial, no brain mixing');
+
+
+  // 11) Vision routing v0.5.1: Groq OUT of vision (scout/maverick
+  //     retired), Gemini key in, local text dropped, moondream in
+  const groqText = { name: 'Groq', kind: 'cloud', baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', apiKey: 'k' };
+  const gemini = { name: 'Gemini', kind: 'cloud', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash', apiKey: 'k' };
+  assert.strictEqual(visionModelFor(groqText), null, 'Groq has no vision anymore');
+  assert.strictEqual(visionModelFor(gemini), 'gemini-2.5-flash');
+  assert.strictEqual(visionModelFor(local), null, 'qwen2.5:3b is text-only');
+  let vq = visionBrains([groqText, gemini, local]);
+  assert.strictEqual(vq.length, 1); assert.strictEqual(vq[0].vision, true);
+  assert.strictEqual(vq[0].model, 'gemini-2.5-flash');
+  vq = visionBrains([groqText, local], { localVisionModel: 'moondream:latest' });
+  assert.strictEqual(vq.length, 1); assert.strictEqual(vq[0].model, 'moondream:latest');
+  assert.strictEqual(ollamaTagsUrl('http://localhost:11434/v1'), 'http://localhost:11434/api/tags');
+  assert.strictEqual(pickOllamaVisionModel({ models: [{ name: 'qwen2.5:3b' }, { name: 'llava:7b' }] }), 'llava:7b');
+  assert.strictEqual(pickOllamaVisionModel({ models: [{ name: 'qwen2.5:3b' }] }), null);
+  const detected = await detectOllamaVisionModel(local, async (url) => {
+    assert.strictEqual(url, 'http://localhost:11434/api/tags');
+    return { ok: true, json: async () => ({ models: [{ name: 'moondream:latest' }] }) };
+  });
+  assert.strictEqual(detected, 'moondream:latest');
+  assert.strictEqual(failureReasonCode({ status: 429 }), 'rate-limit');
+  assert.strictEqual(failureReasonCode({ status: 401 }), 'invalid-key');
+  assert.strictEqual(failureReasonCode({}), 'network');
+  r = await askWithFallback({ brains, mode: 'auto', online: true, buildBody: body,
+    fetchFn: async (url) => url.includes('groq') ? errRes(429) : okRes('ok') });
+  assert.strictEqual(r.attempts[0].status, 429);
+  console.log('PASS 11: vision chain (no Groq) + ollama vision detect + failure reasons');
+
+  // 12) v0.5.1: Pollinations no-key vision brain usable, dynamic
+  //     OpenRouter free-vision pick, clean payload, sanitized detail
+  const { POLLINATIONS_VISION, pickOpenRouterVisionModel } = require('../src/brains.js');
+  assert.strictEqual(POLLINATIONS_VISION.noKey, true);
+  assert.strictEqual(pickOpenRouterVisionModel({ data: [
+    { id: 'x/text:free', architecture: { input_modalities: ['text'] }, pricing: { prompt: '0', completion: '0' } },
+    { id: 'y/vision:free', architecture: { input_modalities: ['text', 'image'] }, pricing: { prompt: '0', completion: '0' } },
+  ] }), 'y/vision:free');
+  const payloads = [];
+  r = await askWithFallback({ brains: [gemini && { ...gemini, vision: true }, POLLINATIONS_VISION],
+    mode: 'auto', online: true, stream: false, onToken: () => {},
+    buildBody: (b) => ({ model: b.model, max_completion_tokens: 1024, messages: [
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: [{ type: 'text', text: 'شايف ايه' },
+        { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AAA' } }] }] }),
+    fetchFn: async (url, opts) => { const bd = JSON.parse(opts.body); payloads.push({ url, bd });
+      if (url.includes('googleapis')) return { ok: false, status: 400,
+        text: async () => JSON.stringify({ error: { message: 'image too large gsk_EXAMPLEKEY000' } }),
+        json: async () => ({}) };
+      return okRes('شايف دكتور'); } });
+  assert.strictEqual(r.text, 'شايف دكتور');
+  assert.strictEqual(payloads.length, 2);
+  assert.ok(payloads[1].url.includes('text.pollinations.ai/openai'));
+  assert.strictEqual(payloads[0].bd.stream, undefined, 'vision must not stream');
+  assert.strictEqual(payloads[0].bd.max_completion_tokens, 1024);
+  assert.strictEqual(payloads[0].bd.messages.length, 2, 'no history in vision payload');
+  assert.strictEqual(r.attempts[0].detail, 'image too large [key]');
+  assert.strictEqual(sanitizeProviderDetail('Bearer <redacted> gsk_xyz'), 'Bearer [key] [key]');
+  assert.strictEqual(providerDetailFromBody('{"error":{"message":"bad image"}}'), 'bad image');
+  console.log('PASS 12: pollinations vision fallback + dynamic model + sanitized detail');
+
+  // moondream detection with NO configured local brain (Ahmed live bug)
+  const mockTags = async () => ({ ok: true, json: async () => ({ models: [{ name: 'qwen2.5:3b' }, { name: 'moondream:latest' }] }) });
+  assert.strictEqual(await detectOllamaVisionModel(null, mockTags), 'moondream:latest');
+  const probe = await probeOllamaVision(null, mockTags);
+  assert.strictEqual(probe.model, 'moondream:latest');
+  assert.ok(probe.detail.includes('moondream:latest'));
+  console.log('PASS 13: moondream detected without configured local brain');
 
   console.log('\nALL TESTS PASSED');
 })().catch((e) => { console.error('FAIL:', e); process.exit(1); });

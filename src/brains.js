@@ -18,6 +18,7 @@
   function isUsable(b) {
     if (!b || !b.baseUrl || !b.model) return false;
     if (b.kind === 'local') return true; // Ollama needs no key
+    if (b.noKey) return true; // Pollinations vision: no key
     return !!b.apiKey;
   }
 
@@ -66,7 +67,11 @@
       if (!payload || payload === '[DONE]') return;
       let data;
       try { data = JSON.parse(payload); } catch (_) { return; }
-      if (data.error) throw new Error(data.error.message || 'خطأ من النموذج أثناء الرد');
+      if (data.error) {
+          const err = new Error(data.error.message || 'خطأ من النموذج أثناء الرد');
+          if (!data.error.message) err.code = 'model-error';
+          throw err;
+        }
       const choice = data.choices && data.choices[0];
       if (!choice) return;
       emit((choice.delta && choice.delta.content) || (choice.message && choice.message.content) || '');
@@ -90,6 +95,25 @@
     return text;
   }
 
+  /* Provider error detail, sanitized for display (v0.4.10): Groq's
+     actual message (e.g. why scout rejected the request) must reach
+     the user instead of a generic 'bad request', but never a key. */
+  function sanitizeProviderDetail(text) {
+    return String(text || '')
+      .replace(/gsk_[A-Za-z0-9_-]+/g, '[key]')
+      .replace(/sk-[A-Za-z0-9_-]{8,}/g, '[key]')
+      .replace(/Bearer\s+\S+/gi, 'Bearer [key]')
+      .replace(/\s+/g, ' ').trim().slice(0, 300);
+  }
+  function providerDetailFromBody(body) {
+    try {
+      const j = JSON.parse(body);
+      const m = (j.error && (j.error.message || j.error.code)) || j.message;
+      if (m) return sanitizeProviderDetail(m);
+    } catch (_) {}
+    return sanitizeProviderDetail(body);
+  }
+
   /* Try brains in order. buildBody(brain) returns request body object.
      With onToken, requests stream:true and emits text progressively.
      Fallback rule: a brain may be replaced only BEFORE its first token;
@@ -97,23 +121,25 @@
      instead of mixing two brains in one message.
      Returns { text, brain, fallbackUsed, attempts:[{name, ok, error?}] } */
   async function askWithFallback(opts) {
-    const { brains, mode = 'auto', online = true, fetchFn, buildBody, onToken = null } = opts;
-    const queue = selectBrains(brains, mode, online);
+    const { brains, mode = 'auto', online = true, fetchFn, buildBody, onToken = null, stream = true } = opts;
+    const queue = selectBrains(brains, mode, online).slice();
     const attempts = [];
     let lastError = null;
-    for (const brain of queue) {
+    for (let qi = 0; qi < queue.length; qi += 1) {
+      const brain = queue[qi];
       try {
         const headers = { 'Content-Type': 'application/json' };
         if (brain.apiKey) headers.Authorization = `Bearer ${brain.apiKey}`;
         const bodyObj = buildBody(brain);
-        if (onToken) bodyObj.stream = true;
-        const res = await fetchFn(`${String(brain.baseUrl).replace(/\/$/, '')}/chat/completions`, {
+        if (onToken && stream) bodyObj.stream = true;
+        const res = await fetchFn(`${String(brain.baseUrl).replace(/\/$/, '')}${brain.chatPath || '/chat/completions'}`, {
           method: 'POST', headers, body: JSON.stringify(bodyObj),
         });
         if (!res.ok) {
           const body = res.text ? await res.text().catch(() => '') : '';
           const err = new Error(`API ${res.status}: ${String(body).slice(0, 200)}`);
           err.status = res.status;
+          err.providerDetail = providerDetailFromBody(body);
           throw err;
         }
         let text;
@@ -124,21 +150,177 @@
           text = data.choices?.[0]?.message?.content?.trim();
           if (text && onToken) onToken(text, text, brain);
         }
-        if (!text) throw new Error('رد فاضي من النموذج');
+        if (!text) {
+          const err = new Error('رد فاضي من النموذج');
+          err.code = 'empty-reply';
+          throw err;
+        }
         attempts.push({ name: brain.name, ok: true });
         return { text, brain, attempts, fallbackUsed: attempts.length > 1 || brain.kind === 'local' };
       } catch (err) {
-        attempts.push({ name: brain.name, ok: false, error: err.message });
+        attempts.push({ name: brain.name, ok: false, error: err.message, status: err.status || null, code: err.code || null, detail: err.providerDetail || null, model: brain.model });
         if (err.streamInterrupted) { err.attempts = attempts; throw err; }
         lastError = err;
+        /* v0.4.10: Groq scout 400 -> retry once on maverick (same
+           key/payload) before giving up on this brain. */
+        if (brain.vision && brain.fallbackModel && err.status === 400
+            && brain.model !== brain.fallbackModel) {
+          queue.splice(qi + 1, 0, { ...brain, model: brain.fallbackModel, fallbackModel: null });
+        }
         continue;
       }
     }
     const e = new Error(lastError ? lastError.message : 'مفيش عقل متاح');
+    if (!lastError) e.code = 'no-brain';
+    else if (lastError.code) e.code = lastError.code;
     e.attempts = attempts;
     e.noBrains = queue.length === 0;
     throw e;
   }
 
-  return { PRESETS, isUsable, selectBrains, temperatureFor, isRetryableStatus, askWithFallback };
+
+  /* ---- Vision routing (v0.4.9) ----
+     Ahmed sent a doctor image + «شايف ايه» and the LOCAL text model
+     answered because the Groq brain's model (gpt-oss-120b) is
+     text-only: the image content part made the API reject the
+     request and fallback silently landed on Ollama qwen2.5:3b,
+     which never saw the image. Fix: when an image is attached,
+     each cloud brain is cloned onto a VISION model for its host
+     (same key/baseUrl), and a local brain is used only if an
+     Ollama vision model is actually installed. A text model must
+     never receive (or pretend to see) an image. */
+  /* v0.5.1: Groq REMOVED from vision — scout/maverick retired
+     (Ahmed's screenshot: model does not exist / no access), and
+     Groq has no free multimodal model now. Groq stays a text
+     brain. Vision chain: Gemini/OpenRouter/OpenAI key ->
+     local Ollama vision model (moondream...) -> Pollinations
+     no-key attempt -> honest moondream guidance. */
+  const VISION_MODELS = {
+    'openrouter.ai': 'meta-llama/llama-3.2-11b-vision-instruct:free',
+    // Gemini (gemini-2.5-flash) and OpenAI (gpt-4o-mini) presets are
+    // already vision-capable; unknown/custom hosts keep their model.
+  };
+  const VISION_FALLBACK_MODELS = {};
+  const POLLINATIONS_VISION = {
+    name: 'Pollinations Vision', kind: 'cloud', noKey: true, vision: true,
+    baseUrl: 'https://text.pollinations.ai', chatPath: '/openai', model: 'openai',
+  };
+  const OLLAMA_VISION_RE = /(moondream|llava|llama3\.2-vision|minicpm-v|bakllava|qwen2(\.5)?-vl|gemma3)/i;
+  function hostnameOf(baseUrl) {
+    try { return new URL(String(baseUrl || '')).hostname.toLowerCase(); }
+    catch (_) { return ''; }
+  }
+  function visionModelFor(brain) {
+    if (!brain) return null;
+    if (brain.kind === 'local') {
+      return OLLAMA_VISION_RE.test(String(brain.model || '')) ? brain.model : null;
+    }
+    const host = hostnameOf(brain.baseUrl);
+    if (host === 'api.groq.com' || host.endsWith('.groq.com')) return null; // no Groq vision anymore
+    if (VISION_MODELS[host]) return VISION_MODELS[host];
+    return brain.model || null; // gemini/openai/custom: model as saved
+  }
+  /* Clone usable brains onto vision models, preserving user order.
+     Local text brains are dropped (visionModelFor -> null) unless a
+     detected Ollama vision model is supplied via localVisionModel. */
+  function visionBrains(brains, { localVisionModel = null } = {}) {
+    const out = [];
+    for (const brain of brains || []) {
+      if (!isUsable(brain)) continue;
+      if (brain.kind === 'local') {
+        const model = visionModelFor(brain) || localVisionModel;
+        if (model) out.push({ ...brain, model, vision: true });
+        continue;
+      }
+      const model = visionModelFor(brain);
+      if (model) out.push({ ...brain, model, vision: true,
+        fallbackModel: VISION_FALLBACK_MODELS[hostnameOf(brain.baseUrl)] || null });
+    }
+    return out;
+  }
+  /* Ollama native tags endpoint from an OpenAI-compatible baseUrl:
+     http://localhost:11434/v1 -> http://localhost:11434/api/tags */
+  function ollamaTagsUrl(baseUrl) {
+    try {
+      const u = new URL(String(baseUrl || ''));
+      return `${u.protocol}//${u.host}/api/tags`;
+    } catch (_) { return null; }
+  }
+  function pickOllamaVisionModel(tagsJson) {
+    const models = (tagsJson && tagsJson.models) || [];
+    const names = models.map((m) => String((m && (m.name || m.model)) || '')).filter(Boolean);
+    return names.find((n) => OLLAMA_VISION_RE.test(n)) || null;
+  }
+  /* v0.6.0 (Ahmed live bug): query Ollama /api/tags REGARDLESS of
+     configured brains — he pulled moondream successfully but had
+     no local brain entry, so detection never ran and verify said
+     "no Vision brain". Default localhost:11434, fresh query every
+     time (no restart/cache), reason surfaced for diagnostics. */
+  async function detectOllamaVisionModel(brain, fetchFn) {
+    if (!fetchFn) return null;
+    if (brain && brain.kind === 'local' && visionModelFor(brain)) return brain.model;
+    const base = (brain && brain.baseUrl) || 'http://localhost:11434/v1';
+    const url = ollamaTagsUrl(base);
+    if (!url) return null;
+    try {
+      const res = await fetchFn(url, { method: 'GET' });
+      if (!res.ok) return null;
+      return pickOllamaVisionModel(await res.json());
+    } catch (_) { return null; }
+  }
+  async function probeOllamaVision(brain, fetchFn) {
+    const base = (brain && brain.baseUrl) || 'http://localhost:11434/v1';
+    const url = ollamaTagsUrl(base);
+    if (!url || !fetchFn) return { model: null, baseUrl: base, detail: 'no Ollama URL' };
+    try {
+      const res = await fetchFn(url, { method: 'GET' });
+      if (!res.ok) return { model: null, baseUrl: base, detail: `Ollama /api/tags HTTP ${res.status}` };
+      const json = await res.json();
+      const names = ((json && json.models) || []).map((m) => m.name || m.model).filter(Boolean);
+      const model = pickOllamaVisionModel(json);
+      return { model, baseUrl: base,
+        detail: model ? `Ollama vision model: ${model}`
+          : `Ollama models: ${names.join(', ') || '(none)'} — no vision model` };
+    } catch (err) {
+      return { model: null, baseUrl: base,
+        detail: `Ollama unreachable at ${url}: ${String(err && err.message || err)}` };
+    }
+  }
+  /* Dynamic model check (v0.5.1): ask OpenRouter's /models for a
+     currently-listed FREE vision model instead of trusting a
+     hard-coded id that may retire (the scout lesson). */
+  function pickOpenRouterVisionModel(modelsJson) {
+    const data = (modelsJson && modelsJson.data) || [];
+    const free = data.filter((m) => {
+      const mods = (m.architecture && m.architecture.input_modalities) || [];
+      const pricing = m.pricing || {};
+      const isFree = String(m.id || '').endsWith(':free')
+        || (Number(pricing.prompt || 0) === 0 && Number(pricing.completion || 0) === 0);
+      return mods.includes('image') && isFree;
+    });
+    return free.length ? free[0].id : null;
+  }
+  async function resolveDynamicVisionModel(brain, fetchFn) {
+    if (!brain || !fetchFn) return null;
+    if (hostnameOf(brain.baseUrl) !== 'openrouter.ai') return null;
+    try {
+      const res = await fetchFn('https://openrouter.ai/api/v1/models', { method: 'GET' });
+      if (!res.ok) return null;
+      return pickOpenRouterVisionModel(await res.json());
+    } catch (_) { return null; }
+  }
+  /* Why a brain attempt failed, as a stable code the UI translates
+     into the app language (never silent fallback). */
+  function failureReasonCode(attempt) {
+    if (!attempt) return 'unknown';
+    if (attempt.status === 429) return 'rate-limit';
+    if (attempt.status === 401 || attempt.status === 403) return 'invalid-key';
+    if (attempt.status >= 500) return 'server';
+    if (attempt.status) return 'bad-request';
+    if (attempt.code === 'empty-reply') return 'empty';
+    return 'network';
+  }
+
+  return { PRESETS, VISION_MODELS, VISION_FALLBACK_MODELS, POLLINATIONS_VISION, pickOpenRouterVisionModel, resolveDynamicVisionModel, sanitizeProviderDetail, providerDetailFromBody, visionModelFor, visionBrains,
+    ollamaTagsUrl, pickOllamaVisionModel, detectOllamaVisionModel, probeOllamaVision, failureReasonCode, isUsable, selectBrains, temperatureFor, isRetryableStatus, askWithFallback };
 });

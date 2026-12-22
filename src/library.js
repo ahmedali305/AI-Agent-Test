@@ -111,6 +111,8 @@
         micQuality: ['high', 'fast'].includes(settings && settings.micQuality)
           ? settings.micQuality : 'high',
         openBehavior: settings && settings.openBehavior === 'last' ? 'last' : 'new',
+        appLanguage: settings && ['ar', 'en', 'fr', 'es', 'de', 'it', 'tr', 'ru', 'ja', 'zh', 'ko']
+          .includes(settings.appLanguage) ? settings.appLanguage : 'ar',
         brains: ((settings && settings.brains) || []).map((b) => ({
           name: b.name || '', kind: b.kind || 'cloud',
           baseUrl: b.baseUrl || '', model: b.model || '',
@@ -120,12 +122,22 @@
     };
   }
 
+  /* Returns null when valid, else { code, section?, message } —
+     code lets the UI translate; message is the Arabic fallback. */
   function validateExport(data) {
-    if (!data || typeof data !== 'object') return 'الملف مش JSON صالح';
-    if (data.app !== EXPORT_APP) return 'الملف ده مش ملف تصدير من Nemo AI';
-    if (data.version !== EXPORT_VERSION) return 'إصدار ملف التصدير غير مدعوم';
+    if (!data || typeof data !== 'object') {
+      return { code: 'invalid', message: 'الملف مش JSON صالح' };
+    }
+    if (data.app !== EXPORT_APP) {
+      return { code: 'not-export', message: 'الملف ده مش ملف تصدير من Nemo AI' };
+    }
+    if (data.version !== EXPORT_VERSION) {
+      return { code: 'bad-version', message: 'إصدار ملف التصدير غير مدعوم' };
+    }
     for (const k of ['chats', 'memories', 'prompts']) {
-      if (data[k] !== undefined && !Array.isArray(data[k])) return `قسم ${k} تالف في الملف`;
+      if (data[k] !== undefined && !Array.isArray(data[k])) {
+        return { code: 'bad-section', section: k, message: `قسم ${k} تالف في الملف` };
+      }
     }
     return null;
   }

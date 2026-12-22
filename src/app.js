@@ -9,49 +9,109 @@ const messagesEl = $('messages');
 const inputEl = $('input');
 const sendBtn = $('sendBtn');
 
-const { PRESETS, selectBrains, askWithFallback, temperatureFor } = window.NemoBrains;
+const { PRESETS, selectBrains, askWithFallback, temperatureFor,
+  visionBrains, detectOllamaVisionModel, probeOllamaVision, failureReasonCode,
+  POLLINATIONS_VISION, resolveDynamicVisionModel } = window.NemoBrains;
 const CodeAgent = window.NemoCodeAgent;
 const Identity = window.NemoIdentity;
+const Images = window.NemoImages;
+const ImageGen = window.NemoImageGen;
+const Video = window.NemoVideo;
+const I18n = window.NemoI18n;
+const Lang = window.NemoLang;
+const Regen = window.NemoRegen;
+/* Reply language (v0.5.1, Ahmed): every RESULT follows the language
+   he typed/spoke in, independent of app UI language. rt() = result
+   strings in the reply language; t() = UI chrome in app language.
+   Deterministic notes exist in the 11 dictionary languages; other
+   reply languages get English notes (brain replies still follow
+   the input language exactly via the system-prompt instruction). */
+let lastUserLang = null;
+try { lastUserLang = localStorage.getItem('nemo_last_user_lang') || null; } catch (_) {}
+let currentReplyLang = lastUserLang || 'ar';
+let pendingMicLang = null;   // detected mic language for the next send
+let pendingMicText = '';
+function rt(key, params, lang) {
+  const l = lang || currentReplyLang;
+  return I18n.t(I18n.APP_LANGUAGES.includes(l) ? l : 'en', key, params);
+}
+function resolveReplyLang(text, regenCtx) {
+  if (regenCtx && regenCtx.replyLang) {
+    /* v0.6.1: pin currentReplyLang too — returning the lang without
+       setting it let rt()/askBrain fall back to a stale/UI language,
+       so ↻ sometimes switched language (Ahmed live). */
+    currentReplyLang = regenCtx.replyLang;
+    return regenCtx.replyLang;
+  }
+  let resolved;
+  if (pendingMicLang && pendingMicText && text.includes(pendingMicText.trim().slice(0, 24))) {
+    resolved = { lang: pendingMicLang, source: 'mic' };
+  } else {
+    resolved = Lang.resolve(text, lastUserLang);
+  }
+  pendingMicLang = null; pendingMicText = '';
+  if (resolved.source !== 'default') {
+    lastUserLang = resolved.lang;
+    try { localStorage.setItem('nemo_last_user_lang', lastUserLang); } catch (_) {}
+  }
+  currentReplyLang = resolved.lang;
+  return resolved.lang;
+}
+/* App UI language (v0.4.8): program language only — mic language and
+   reply language stay independent. applyAppLanguage() flips
+   html lang/dir (full mirroring via logical CSS properties: mic
+   button, composer order, drawer side, header controls, message
+   alignment all mirror) and re-renders every dynamic label. */
+let appLang = 'ar';
+function t(key, params) { return I18n.t(appLang, key, params); }
+function agentName(agent, lang) { return lang ? rt(agent.nameKey, null, lang) : t(agent.nameKey); }
 
 const AGENTS = [
-  { id: 'device', name: 'Agent الجهاز', persona: 'You are a device diagnostics specialist. Explain system status clearly and suggest fixes.',
+  { id: 'image', nameKey: 'agentImage', persona: 'You are an image specialist: generation, OCR, QR decoding and image conversion. Verify generated images before sending.',
+    keywords: ['ارسم', 'صورة', 'draw image', 'generate image', 'ocr'] },
+  { id: 'device', nameKey: 'agentDevice', persona: 'You are a device diagnostics specialist. Explain system status clearly and suggest fixes.',
     keywords: ['حالة الجهاز', 'الجهاز', 'رام', 'ram', 'cpu', 'معالج', 'بطارية', 'battery', 'disk', 'ديسك', 'مساحة', 'device', 'system status', 'ordinateur', 'ordenador', 'gerät'] },
-  { id: 'code', name: 'Agent الكود', persona: CodeAgent.PERSONA,
+  { id: 'code', nameKey: 'agentCode', persona: CodeAgent.PERSONA,
     keywords: CodeAgent.CODE_KEYWORDS },
-  { id: 'study', name: 'Agent الدراسة', persona: 'You are a patient tutor. Explain step by step with simple examples.',
+  { id: 'study', nameKey: 'agentStudy', persona: 'You are a patient tutor. Explain step by step with simple examples.',
     keywords: ['اشرح', 'explain', 'علمني', 'درس', 'مذاكرة', 'study', 'explique', 'explica', 'erkläre'] },
-  { id: 'research', name: 'Agent البحث', persona: 'You are a research assistant. Summarize, compare, and structure information clearly.',
+  { id: 'research', nameKey: 'agentResearch', persona: 'You are a research assistant. Summarize, compare, and structure information clearly.',
     keywords: ['ابحث', 'بحث', 'research', 'قارن', 'compare', 'لخص', 'summarize', 'recherche', 'investiga'] },
-  { id: 'montage', name: 'Agent المونتاج', persona: 'You are a video editing and montage expert. Plan edits shot by shot; local FFmpeg execution tools are being added, so give exact steps and settings meanwhile.',
+  { id: 'montage', nameKey: 'agentMontage', persona: 'You are a video editing and montage expert. Nemo edits attached video locally: trim, merge, speed, mute/replace audio, captions burn-in, text overlay, GIF, social resize, convert, compress. Plan edits shot by shot with exact settings.',
     keywords: ['مونتاج', 'montage', 'video edit', 'إيديتينج', 'editing', 'قص الفيديو', 'ترجمة الفيديو', 'subtitles', 'reel', 'ريلز'] },
-  { id: 'graphics', name: 'Agent الجرافيك', persona: 'You are a graphic design expert: logos, posters, social media designs, colors and typography. Image generation tools are being added; meanwhile give precise design specs and prompts.',
+  { id: 'graphics', nameKey: 'agentGraphics', persona: 'You are a graphic design and montage expert: composition, visual hierarchy, typography, color theory, social-media sizes (IG 1080x1080, story 1080x1920, YT thumb 1280x720, FB cover 1640x924), logos and posters. Nemo can generate/edit images, remove backgrounds, upscale, extract palettes, overlay text, collage and resize — verify every visual result before sending, never claim perfection.',
     keywords: ['جرافيك', 'graphic', 'تصميم', 'لوجو', 'logo', 'بوستر', 'poster', 'design', 'diseño', 'gestaltung'] },
-  { id: 'documents', name: 'Agent المستندات', persona: 'You are a documents specialist: create structured documents and PDF-ready content, summarize files, and extract key points.',
+  { id: 'documents', nameKey: 'agentDocuments', persona: 'You are a documents specialist: create structured documents and PDF-ready content, summarize files, and extract key points.',
     keywords: ['pdf', 'مستند', 'document', 'ملف', 'لخص الملف', 'تقرير', 'report', 'résumé'] },
-  { id: 'video', name: 'Agent الفيديو', persona: 'You are a video creation specialist: scripts, scenes, and prompts for AI video generation tools.',
+  { id: 'video', nameKey: 'agentVideo', persona: 'You are a video specialist: Nemo generates animated videos (Veo with a Gemini key), searches web video, describes/summarizes/transcribes attached video, and edits locally (trim, merge, speed, captions, GIF, resize, convert). Verify generated video frames before sending, state actual duration, never claim free true text-to-video.',
     keywords: ['اعمل فيديو', 'إنشاء فيديو', 'create video', 'generate video', 'فيديو من نص', 'video prompt'] },
-  { id: 'accounting', name: 'Agent المحاسبة', persona: 'You are an accounting and finance expert: bookkeeping, taxes, budgets, financial statements. Show calculations step by step and note that tax rules vary by country.',
+  { id: 'accounting', nameKey: 'agentAccounting', persona: 'You are an accounting and finance expert: bookkeeping, taxes, budgets, financial statements. Show calculations step by step and note that tax rules vary by country.',
     keywords: ['محاسبة', 'accounting', 'ضرائب', 'tax', 'ميزانية', 'budget', 'قيود', 'فاتورة', 'invoice', 'أرباح', 'comptabilité', 'contabilidad', 'buchhaltung'] },
-  { id: 'law', name: 'Agent القانون', persona: 'You are a law and rights expert. Explain legal concepts clearly, note jurisdiction differences, and state this is general information, not legal advice.',
+  { id: 'law', nameKey: 'agentLaw', persona: 'You are a law and rights expert. Explain legal concepts clearly, note jurisdiction differences, and state this is general information, not legal advice.',
     keywords: ['قانون', 'حقوق', 'law', 'legal', 'محكمة', 'court', 'عقد', 'contract', 'دستور', 'droit', 'derecho', 'recht'] },
-  { id: 'literature', name: 'Agent الأدب', persona: 'You are a literature and language expert: poetry, novels, rhetoric, literary analysis, and writing in any language.',
+  { id: 'literature', nameKey: 'agentLiterature', persona: 'You are a literature and language expert: poetry, novels, rhetoric, literary analysis, and writing in any language.',
     keywords: ['أدب', 'literature', 'شعر', 'poetry', 'رواية', 'novel', 'بلاغة', 'قصيدة', 'poem', 'littérature', 'literatura', 'literatur'] },
-  { id: 'science', name: 'Agent العلوم', persona: 'You are a science encyclopedia: physics, chemistry, biology, astronomy. Explain precisely with examples and units.',
+  { id: 'science', nameKey: 'agentScience', persona: 'You are a science encyclopedia: physics, chemistry, biology, astronomy. Explain precisely with examples and units.',
     keywords: ['فيزياء', 'physics', 'كيمياء', 'chemistry', 'أحياء', 'biology', 'فلك', 'astronomy', 'علمي', 'science', 'ciencia', 'wissenschaft'] },
-  { id: 'math', name: 'Agent الرياضيات', persona: 'You are a mathematics expert. Solve step by step, show formulas, and verify the result.',
+  { id: 'math', nameKey: 'agentMath', persona: 'You are a mathematics expert. Solve step by step, show formulas, and verify the result.',
     keywords: ['رياضيات', 'math', 'معادلة', 'equation', 'تفاضل', 'تكامل', 'calculus', 'algebra', 'جبر', 'هندسة رياضية', 'matemáticas', 'mathematik'] },
-  { id: 'engineering', name: 'Agent الهندسة', persona: 'You are an engineering expert across electrical, mechanical, civil, and software engineering. Give practical, standards-aware answers.',
+  { id: 'engineering', nameKey: 'agentEngineering', persona: 'You are an engineering expert across electrical, mechanical, civil, and software engineering. Give practical, standards-aware answers.',
     keywords: ['هندسة', 'engineering', 'كهرباء', 'ميكانيكا', 'إلكترونيات', 'electronics', 'ingénierie', 'ingeniería'] },
-  { id: 'business', name: 'Agent الأعمال', persona: 'You are a business and marketing expert: management, marketing, startups, sales, and strategy with practical steps.',
+  { id: 'business', nameKey: 'agentBusiness', persona: 'You are a business and marketing expert: management, marketing, startups, sales, and strategy with practical steps.',
     keywords: ['تسويق', 'marketing', 'إدارة أعمال', 'business', 'مشروع تجاري', 'startup', 'مبيعات', 'sales', 'negocios', 'geschäft'] },
-  { id: 'health', name: 'Agent الصحة', persona: 'You provide general health information only, clearly state you are not a doctor, and advise seeing a professional for diagnosis or treatment.',
+  { id: 'health', nameKey: 'agentHealth', persona: 'You provide general health information only, clearly state you are not a doctor, and advise seeing a professional for diagnosis or treatment.',
     keywords: ['صحة', 'health', 'طب', 'medicine', 'أعراض', 'symptoms', 'دواء', 'santé', 'salud', 'gesundheit'] },
-  { id: 'general', name: 'Agent عام', persona: 'You are a helpful personal assistant.',
+  { id: 'general', nameKey: 'agentGeneral', persona: 'You are a helpful personal assistant.',
     keywords: [] },
 ];
 
 let attachedImage = null; // data URL
-let sending = false; // chat switching/new/delete are locked while a reply is pending
+let lastImageInChat = null; // last generated/uploaded image (contextual edits)
+let lastVideoInChat = null; // last video blob/url (contextual style)
+let lastMediaKind = null; // 'image' | 'video' — contextual style targets newest
+let attachedImages = []; // all attached (collage)
+let sending = false;
+let lastSendCtx = null; // {text,image,images} for ↻ regenerate // chat switching/new/delete are locked while a reply is pending
 
 /* Saved conversations (v0.3.2). State persists in localStorage under
    nemo_chats_v1; settings/brains (paa_settings) are untouched.
@@ -77,7 +137,7 @@ let promptLibrary = Library.loadList(localStorage, Library.PROMPT_KEY);
 function persistLibrary() {
   const ok = Library.saveList(localStorage, Library.MEM_KEY, memories)
     && Library.saveList(localStorage, Library.PROMPT_KEY, promptLibrary);
-  if (!ok) renderMessage('مساحة الحفظ المحلية مليانة، فآخر حفظ ممكن ما يثبتش بعد القفل.', 'system');
+  if (!ok) renderMessage(t('storageFullLibrary'), 'system');
   renderLibrary();
 }
 function libraryItem(text, onDelete, onClick = null) {
@@ -88,7 +148,7 @@ function libraryItem(text, onDelete, onClick = null) {
   span.className = 'library-item-text'; span.dir = 'auto'; span.textContent = text; span.title = text;
   const del = document.createElement('button');
   del.type = 'button'; del.className = 'chat-item-del'; del.textContent = '×';
-  del.title = 'امسح'; del.setAttribute('aria-label', `امسح: ${text}`);
+  del.title = t('delete'); del.setAttribute('aria-label', t('deleteItem', { text }));
   del.addEventListener('click', (e) => { e.stopPropagation(); onDelete(); });
   item.append(span, del);
   return item;
@@ -97,13 +157,13 @@ function renderLibrary() {
   const memList = $('memoriesList');
   const promptList = $('promptsList');
   if (!memList || !promptList) return;
-  memList.innerHTML = memories.length ? '' : '<p class="library-empty">لسه مفيش ذكريات محفوظة.</p>';
+  memList.innerHTML = memories.length ? '' : `<p class="library-empty">${t('noMemories')}</p>`;
   for (const m of [...memories].reverse()) {
     memList.appendChild(libraryItem(m.text, () => {
       Library.deleteRecord(memories, m.id); persistLibrary();
     }));
   }
-  promptList.innerHTML = promptLibrary.length ? '' : '<p class="library-empty">لسه مفيش برومبتات محفوظة.</p>';
+  promptList.innerHTML = promptLibrary.length ? '' : `<p class="library-empty">${t('noPrompts')}</p>`;
   for (const pr of [...promptLibrary].reverse()) {
     promptList.appendChild(libraryItem(pr.title, () => {
       Library.deleteRecord(promptLibrary, pr.id); persistLibrary();
@@ -127,7 +187,7 @@ function persistChats() {
   const res = Chats.saveState(localStorage, chatState);
   if (!res.ok && !quotaWarned) {
     quotaWarned = true;
-    renderMessage('مساحة الحفظ المحلية مليانة، فالمحادثة دي ممكن ما تتحفظش بعد القفل. امسح محادثات قديمة من قائمة المحادثات عشان تفضي مكان.', 'system');
+    renderMessage(t('storageFullChats'), 'system');
   }
   renderChatsList();
 }
@@ -142,14 +202,14 @@ function loadSettings() {
     if (s.baseUrl || s.model || s.apiKey) {
       const preset = PRESETS[s.provider] || {};
       brains.push({
-        name: preset.name || 'العقل السحابي',
+        name: preset.name || t('cloudBrainDefault'),
         kind: 'cloud',
         baseUrl: s.baseUrl || preset.baseUrl || '',
         model: s.model || '',
         apiKey: s.apiKey || '',
       });
     }
-    s = { brains, mode: 'auto', openBehavior: s.openBehavior };
+    s = { brains, mode: 'auto', openBehavior: s.openBehavior, appLanguage: s.appLanguage };
     saveSettings(s);
   }
   if (!s.mode) s.mode = 'auto';
@@ -158,22 +218,102 @@ function loadSettings() {
   s.micEngine = window.NemoVoice.normalizeMicEngine(s.micEngine);
   s.micQuality = window.NemoVoice.normalizeMicQuality(s.micQuality);
   s.openBehavior = Chats.normalizeOpenBehavior(s.openBehavior);
+  s.appLanguage = I18n.normalizeAppLanguage(s.appLanguage);
+  s.videoDuration = Video.clampDuration(s.videoDuration || 10, 10);
   return s;
 }
 function saveSettings(s) { localStorage.setItem('paa_settings', JSON.stringify(s)); }
 
-function renderMessage(text, kind = 'assistant', imageDataUrl = null, beforeEl = null) {
+
+/* Image download (v0.4.8): every image shown in chat — attached by
+   the user today, assistant images if they ever appear — gets a
+   small download button. Electron saves through a native dialog
+   (main process); a plain browser falls back to an anchor download.
+   Nemo does not generate images yet; this covers images in chat. */
+async function downloadImage(dataUrl) {
+  if (!Images.isImageDataUrl(dataUrl)) return;
+  const filename = Images.downloadFilename(Images.dataUrlMime(dataUrl));
+  if (window.desktop && window.desktop.saveImage) {
+    try {
+      const result = await window.desktop.saveImage({ dataUrl, filename, title: t('saveImageDialog') });
+      if (result && result.ok) renderMessage(t('imageDownloaded', { filename: result.filename || filename }), 'system');
+      else if (result && result.code !== 'cancelled') {
+        renderMessage(t('imageDownloadFailed'), 'system');
+      }
+      return;
+    } catch (_) { /* fall through to anchor download */ }
+  }
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+function makeImageDownloadButton(dataUrl) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'attachment-download';
+  btn.title = t('downloadImage');
+  btn.setAttribute('aria-label', t('downloadImage'));
+  btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg>';
+  btn.addEventListener('click', () => downloadImage(dataUrl));
+  return btn;
+}
+
+function renderMessage(text, kind = 'assistant', imageDataUrl = null, beforeEl = null, lang = null, media = null) {
   const hint = $('emptyHint');
   if (hint) hint.remove();
   const div = document.createElement('div');
   div.className = `msg msg-${kind}`;
-  div.dir = 'auto';
+  /* Bubble direction follows the MESSAGE language (v0.5.1), not the
+     UI: Arabic reply in English UI is RTL, French reply in Arabic
+     UI is LTR. */
+  const msgLang = lang || (kind === 'user' ? (Lang.detect(text) || {}).lang : currentReplyLang);
+  div.dir = msgLang ? Lang.dirFor(msgLang) : 'auto';
+  if (msgLang) div.lang = msgLang;
   if (imageDataUrl) {
+    const wrap = document.createElement('span');
+    wrap.className = 'attachment-wrap';
     const img = document.createElement('img');
     img.className = 'attachment';
     img.src = imageDataUrl;
     img.alt = '';
-    div.appendChild(img);
+    wrap.appendChild(img);
+    wrap.appendChild(makeImageDownloadButton(imageDataUrl));
+    div.appendChild(wrap);
+  }
+  if (media) {
+    const wrap = document.createElement('span');
+    wrap.className = 'attachment-wrap';
+    const url = media.url || (media.blob ? URL.createObjectURL(media.blob) : '');
+    if (media.type === 'video') {
+      const vid = document.createElement('video');
+      vid.className = 'attachment video-attachment';
+      vid.controls = true; vid.playsInline = true; vid.preload = 'metadata';
+      vid.src = url;
+      wrap.appendChild(vid);
+      const btn = makeMediaDownloadButton(media.blob, media.mime, 'nemo-video');
+      if (!media.blob) btn.dataset.url = url;
+      wrap.appendChild(btn);
+    } else if (media.type === 'audio') {
+      const aud = document.createElement('audio');
+      aud.className = 'audio-attachment'; aud.controls = true; aud.src = url;
+      wrap.appendChild(aud);
+      wrap.appendChild(makeMediaDownloadButton(media.blob, media.mime, 'nemo-audio', 'downloadVideo'));
+    } else if (media.type === 'image-blob') {
+      const img = document.createElement('img');
+      img.className = 'attachment'; img.src = url; img.alt = '';
+      wrap.appendChild(img);
+      wrap.appendChild(makeMediaDownloadButton(media.blob, media.mime, 'nemo-image'));
+    } else {
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'secondary-btn file-download';
+      btn.textContent = `⬇ ${media.name || 'file'}`;
+      btn.addEventListener('click', () => downloadBlob(media.blob, media.mime, 'nemo-subtitles'));
+      wrap.appendChild(btn);
+    }
+    div.appendChild(wrap);
   }
   div.appendChild(document.createTextNode(text));
   if (beforeEl) messagesEl.insertBefore(div, beforeEl); else messagesEl.appendChild(div);
@@ -183,12 +323,14 @@ function renderMessage(text, kind = 'assistant', imageDataUrl = null, beforeEl =
 
 /* Render + save into the active chat. Images are saved as a
    '[صورة مرفقة]' note only — never base64 (localStorage quota). */
-function addMessage(text, kind = 'assistant', imageDataUrl = null, beforeEl = null) {
-  const savedText = imageDataUrl
-    ? (text ? `${text}\n[صورة مرفقة]` : '[صورة مرفقة]')
-    : text;
+function addMessage(text, kind = 'assistant', imageDataUrl = null, beforeEl = null, lang = null, media = null) {
+  const note = media && media.type === 'video' ? rt('attachedVideoNote', null, lang)
+    : imageDataUrl ? rt('attachedImageNote', null, lang) : null;
+  const savedText = note ? (text ? `${text}\n${note}` : note) : text;
   Chats.addMessage(activeChat, kind, savedText);
-  const div = renderMessage(text, kind, imageDataUrl, beforeEl);
+  if (imageDataUrl) { lastImageInChat = imageDataUrl; lastMediaKind = 'image'; }
+  if (media && media.type === 'video' && (media.blob || media.url)) { lastVideoInChat = media; lastMediaKind = 'video'; }
+  const div = renderMessage(text, kind, imageDataUrl, beforeEl, lang, media);
   persistChats();
   return div;
 }
@@ -221,12 +363,87 @@ function revealText(div, fullText) {
     }, 24);
   });
 }
-function finalizeAssistant(div, text, meta = null) {
+/* ↻ Regenerate (v0.5.0): under every Nemo reply. Re-runs the same
+   original request (new seed/variation for images, self-verify
+   again), replaces the reply in place + history, never duplicates
+   the user message. Disabled while generating. */
+function showToast(msg) {
+  let el = document.getElementById('nemoToast');
+  if (!el) { el = document.createElement('div'); el.id = 'nemoToast'; el.className = 'nemo-toast';
+    document.body.appendChild(el); }
+  el.textContent = msg; el.classList.add('show');
+  clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('show'), 1600);
+}
+async function copyPlainText(text) {
+  /* Main-process clipboard first (v0.6.1): renderer clipboard APIs
+     are unreliable/blocked in Electron file://. */
+  if (window.desktop && window.desktop.writeClipboardText) {
+    try { await window.desktop.writeClipboardText(text); return true; } catch (_) {}
+  }
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch (_) {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch (_) {}
+    ta.remove(); return ok;
+  }
+}
+function attachRegenerate(div) {
+  if (!div || div.dataset.regen) return;
+  div.dataset.regen = '1';
+  const ctx = lastSendCtx ? { ...lastSendCtx } : null;
+  const row = document.createElement('div'); row.className = 'regen-row';
+  /* 📋 Copy (Ahmed live: couldn't copy reply text) beside ↻. */
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button'; copyBtn.className = 'regen-btn copy-btn'; copyBtn.textContent = '📋';
+  copyBtn.title = rt('copyReply'); copyBtn.setAttribute('aria-label', rt('copyReply'));
+  copyBtn.addEventListener('click', async () => {
+    const text = (div.innerText || div.textContent || '').trim();
+    if (await copyPlainText(text)) showToast(rt('copiedToast'));
+  });
+  row.appendChild(copyBtn);
+  if (!ctx) { div.after(row); return; }
+  const btn = document.createElement('button');
+  btn.type = 'button'; btn.className = 'regen-btn'; btn.textContent = '↻';
+  btn.title = t('regenerate'); btn.setAttribute('aria-label', t('regenerate'));
+  btn.addEventListener('click', async () => {
+    if (sending) return;
+    btn.disabled = true;
+    // drop the replaced assistant reply from history + DOM
+    const msgs = activeChat.messages;
+    const clickedText = (div.textContent || '').trim();
+    let removed = false;
+    for (let i = msgs.length - 1; i >= 0; i -= 1) {
+      if (msgs[i].role === 'assistant' && clickedText
+          && (msgs[i].text || '').includes(clickedText.slice(0, 60))) {
+        msgs.splice(i, 1); removed = true; break;
+      }
+    }
+    if (!removed) {
+      for (let i = msgs.length - 1; i >= 0; i -= 1) {
+        if (msgs[i].role === 'assistant') { msgs.splice(i, 1); break; }
+      }
+    }
+    persistChats();
+    row.remove(); div.remove();
+    ctx.webIndex = (ctx.webIndex || 0) + 1; // ↻ on web image = next result
+    ctx.previousReply = clickedText; // similarity + variation check
+    ctx.regenCount = (ctx.regenCount || 0) + 1;
+    await handleSend(ctx.text, ctx);
+  });
+  row.appendChild(btn);
+  div.after(row);
+}
+function finalizeAssistant(div, text, meta = null, lang = null) {
   div.classList.remove('typing', 'streaming');
   div.textContent = text;
+  const l = lang || currentReplyLang;
+  div.dir = Lang.dirFor(l); div.lang = l;
   Chats.addMessage(activeChat, 'assistant', text, Date.now(), meta);
   persistChats();
-  if (meta && (meta.sources?.length || meta.confidence)) renderSources(meta.sources || [], meta.confidence);
+  if (meta && (meta.sources?.length || meta.confidence)) renderSources(meta.sources || [], meta.confidence, l);
+  attachRegenerate(div);
   smoothScrollToBottom();
 }
 
@@ -236,21 +453,26 @@ function finalizeAssistant(div, text, meta = null) {
    an overlay. Built with DOM text nodes only (no HTML injection
    from search results); links open in the system browser, https
    only. Full title stays in the tooltip / aria-label. */
-function renderSources(sources, confidenceLevel) {
+function renderSources(sources, confidenceLevel, lang = null) {
   const Search = window.NemoSearch;
   const computed = Search.confidenceFor(sources);
   const conf = confidenceLevel
-    ? { level: confidenceLevel, label: computed.label, detail: computed.detail }
+    ? { level: confidenceLevel, detailCode: computed.detailCode }
     : computed;
+  const confLabel = rt(conf.level === 'high' ? 'confidenceHigh'
+    : conf.level === 'medium' ? 'confidenceMedium' : 'confidenceUnverified', null, lang);
+  const confDetail = rt(conf.detailCode === 'multi' ? 'confidenceDetailMulti'
+    : conf.detailCode === 'limited' ? 'confidenceDetailLimited'
+    : conf.detailCode === 'single' ? 'confidenceDetailSingle' : 'confidenceDetailNone', null, lang);
   const box = document.createElement('div');
   box.className = 'sources';
-  box.setAttribute('aria-label', sources.length ? 'المصادر' : 'التحقق');
+  box.setAttribute('aria-label', sources.length ? rt('sources', null, lang) : rt('verification', null, lang));
   const row = document.createElement('div');
   row.className = 'sources-chips';
   const badge = document.createElement('span');
   badge.className = `confidence confidence-${conf.level}`;
-  badge.textContent = conf.label;
-  badge.title = conf.detail;
+  badge.textContent = confLabel;
+  badge.title = confDetail;
   row.appendChild(badge);
   let shown = 0;
   sources.forEach((src, i) => {
@@ -262,7 +484,7 @@ function renderSources(sources, confidenceLevel) {
     btn.style.animationDelay = `${shown * 70}ms`;
     const domain = src.domain || Search.hostnameOf(src.url);
     btn.title = src.title ? `${src.title}\n${src.url}` : src.url;
-    btn.setAttribute('aria-label', `المصدر ${i + 1}: ${src.source || domain} — ${src.title || domain}`);
+    btn.setAttribute('aria-label', `${rt('sourceN', { n: i + 1, name: src.source || domain }, lang)} — ${src.title || domain}`);
     const num = document.createElement('span'); num.className = 'source-num'; num.textContent = `${i + 1}`;
     const name = document.createElement('span'); name.className = 'source-name'; name.dir = 'auto';
     name.textContent = src.source || domain;
@@ -277,10 +499,10 @@ function renderSources(sources, confidenceLevel) {
     row.appendChild(btn);
   });
   box.appendChild(row);
-  if (conf.detail) {
+  if (confDetail) {
     const hint = document.createElement('p');
     hint.className = 'sources-hint';
-    hint.textContent = conf.detail;
+    hint.textContent = confDetail;
     box.appendChild(hint);
   }
   messagesEl.appendChild(box);
@@ -290,14 +512,14 @@ function renderSources(sources, confidenceLevel) {
 
 function renderAgentChips(activeAgentId = null) {
   const chips = $('agentChips');
-  chips.innerHTML = '<span class="chip chip-main">المدير</span>';
+  chips.innerHTML = `<span class="chip chip-main">${t('manager')}</span>`;
   for (const id of activeChat.agents) {
     const agent = AGENTS.find((a) => a.id === id);
     if (!agent) continue;
     const chip = document.createElement('span');
     chip.className = `chip${id === activeAgentId ? ' chip-active' : ''}`;
     chip.dataset.agent = agent.id;
-    chip.textContent = agent.name;
+    chip.textContent = agentName(agent);
     chips.appendChild(chip);
   }
 }
@@ -310,6 +532,8 @@ function spawnAgentChip(agent) {
 }
 
 function routeAgent(text) {
+  if (Video.detectVideoIntent(text, { hasVideo: !!attachedVideo })) return AGENTS.find((a) => a.id === 'video');
+  if (ImageGen.detectImageIntent(text)) return AGENTS.find((a) => a.id === 'image');
   // Any pasted code / error message goes straight to the Code Agent.
   if (CodeAgent.looksLikeCode(text)) return AGENTS.find((a) => a.id === 'code');
   for (const agent of AGENTS) {
@@ -322,28 +546,28 @@ async function getDeviceStatus() {
   if (window.desktop && window.desktop.deviceStatus) {
     const s = await window.desktop.deviceStatus();
     const lines = [
-      `نظام التشغيل: ${s.platform}`,
-      `الجهاز: ${s.hostname}`,
-      `المعالج: ${s.cpu} (${s.cores} نواة)`,
-      `الرام: ${s.ramFreeGB} GB فاضية من ${s.ramTotalGB} GB`,
+      rt('deviceOs', { value: s.platform }),
+      rt('deviceName', { value: s.hostname }),
+      rt('deviceCpu', { cpu: s.cpu, cores: s.cores }),
+      rt('deviceRam', { free: s.ramFreeGB, total: s.ramTotalGB }),
     ];
-    if (s.disk) lines.push(`الديسك: ${s.disk.freeGB} GB فاضية من ${s.disk.totalGB} GB`);
-    lines.push(`الجهاز شغال من: ${s.uptimeHours} ساعة`);
+    if (s.disk) lines.push(rt('deviceDisk', { free: s.disk.freeGB, total: s.disk.totalGB }));
+    lines.push(rt('deviceUptime', { hours: s.uptimeHours }));
     return lines.join('\n');
   }
   // Browser demo fallback (real values the browser exposes)
   const lines = [
-    `المنصة: ${navigator.platform || 'غير معروفة'}`,
-    `أنوية المعالج: ${navigator.hardwareConcurrency || 'غير معروفة'}`,
+    rt('devicePlatform', { value: navigator.platform || rt('unknown') }),
+    rt('deviceCores', { value: navigator.hardwareConcurrency || rt('unknown') }),
   ];
-  if (navigator.deviceMemory) lines.push(`الرام التقريبية: ${navigator.deviceMemory} GB`);
-  lines.push(`اللغة: ${navigator.language}`);
-  lines.push(`الإنترنت: ${navigator.onLine ? 'متصل' : 'غير متصل'}`);
-  lines.push('(دي نسخة المتصفح التجريبية؛ نسخة سطح المكتب بتقرأ حالة الجهاز كاملة)');
+  if (navigator.deviceMemory) lines.push(rt('deviceRamApprox', { value: navigator.deviceMemory }));
+  lines.push(rt('deviceLanguage', { value: navigator.language }));
+  lines.push(rt('deviceInternet', { value: navigator.onLine ? rt('netConnected') : rt('netDisconnected') }));
+  lines.push(rt('deviceBrowserNote'));
   return lines.join('\n');
 }
 
-async function askBrain(agent, userText, imageDataUrl, priorHistory, onToken, sourceContext = '', corrective = false) {
+async function askBrain(agent, userText, imageDataUrl, priorHistory, onToken, sourceContext = '', corrective = false, brainsOverride = null, replyLang = null, tinyImageDataUrl = null, regenOpts = null) {
   const s = loadSettings();
   /* v0.4.7: strong identity/honesty system prompt (name pinned to
      Nemo AI/نيمو, real capabilities only, clean same-language
@@ -353,43 +577,1305 @@ async function askBrain(agent, userText, imageDataUrl, priorHistory, onToken, so
     persona: agent.persona,
     agentId: agent.id,
     corrective,
+    languageInstruction: Lang.instructionFor(replyLang || currentReplyLang),
     memoryContext: Library.memoryContext(memories),
     sourceContext,
-  });
+  }) + (regenOpts ? '\n\n' + Regen.variationInstruction(
+    Lang.nameFor(replyLang || currentReplyLang), regenOpts.previousReply, regenOpts.strong) : '');
+  const isVision = !!imageDataUrl;
   const result = await askWithFallback({
-    brains: s.brains, mode: s.mode, online: navigator.onLine, onToken,
+    /* Vision queue is pre-built (vision models only); askWithFallback
+       still applies mode/online filtering on top of it. */
+    brains: brainsOverride || s.brains, mode: s.mode, online: navigator.onLine,
+    /* v0.4.10: vision requests are NOT streamed — Groq scout
+       rejected Ahmed's streamed, history-laden payload with a 400.
+       Minimal clean payload below; reply reveals after completion. */
+    onToken: isVision ? null : onToken, stream: !isVision,
     fetchFn: (url, opts) => fetch(url, opts),
     buildBody: (brain) => {
-      // Images go only to cloud (vision) brains; local text models get text only.
-      const content = imageDataUrl && brain.kind !== 'local'
-        ? [{ type: 'text', text: userText || 'Describe this image.' },
-           { type: 'image_url', image_url: { url: imageDataUrl } }]
-        : (userText || 'Describe this image.');
-      /* Low temperature (v0.4.7): provider defaults make small
-         local models garble; 0.3 general / 0.2 code+retry. */
-      return { model: brain.model, temperature: temperatureFor(agent.id, corrective), messages: [
-        { role: 'system', content: system }, ...priorHistory, { role: 'user', content }] };
+      if (isVision && brain.vision) {
+        return { model: brain.model, max_completion_tokens: 1024, messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: [
+            { type: 'text', text: userText || `Describe this image in ${Lang.nameFor(replyLang || currentReplyLang)}.` },
+            { type: 'image_url', image_url: { url: (brain.noKey && tinyImageDataUrl) ? tinyImageDataUrl : imageDataUrl } }] },
+        ] };
+      }
+      return { model: brain.model,
+        temperature: regenOpts ? Regen.regenTemperature(agent.id, regenOpts.strong)
+          : temperatureFor(agent.id, corrective), messages: [
+        { role: 'system', content: system }, ...priorHistory,
+        { role: 'user', content: userText || `Describe this image in ${Lang.nameFor(replyLang || currentReplyLang)}.` }] };
     },
   });
   return result; // caller renders fallback note + finalizes the bubble
 }
 
-function demoReply(userText) {
-  const isArabic = /[\u0600-\u06FF]/.test(userText);
-  if (isArabic) {
-    return 'أنا شغال دلوقتي من غير أي عقل مضبوط. افتح الإعدادات وضيف عقل: سحابي مجاني (Groq أو Gemini أو OpenRouter) بمفتاحك، أو محلي Ollama بيشتغل Offline من غير مفتاح ولا إنترنت. تقدر تضيف كذا عقل وأنا أبدّل بينهم تلقائيًا لو واحد وصل لحده. حالة الجهاز شغالة فعليًا من دلوقتي، جرب تسألني عنها.';
-  }
-  return 'No brain is configured yet. Open Settings and add one: a free cloud brain (Groq, Gemini, OpenRouter) with your key, or a local Ollama brain that works offline with no key. You can add several and I will fall back between them automatically. Device status already works for real.';
+function demoReply(lang) {
+  /* No-brain demo answer in the REPLY language (v0.5.1): Arabic
+     question in English UI still gets the Arabic demo text. */
+  const text = rt('demoReply', null, lang);
+  return text === 'demoReply' ? I18n.t('en', 'demoReply') : text;
 }
 
-async function handleSend(userText) {
-  const text = userText.trim();
-  if ((!text && !attachedImage) || sending) return;
-  const image = attachedImage;
-  clearImage();
-  const priorHistory = Chats.historyFor(activeChat, 10);
+/* Brain failure text in the app language: coded errors translate,
+   provider/API messages pass through as-is. */
+function brainErrorText(err, lang) {
+  if (err && err.code === 'model-error') return rt('brainModelError', null, lang);
+  if (err && err.code === 'empty-reply') return rt('brainEmptyReply', null, lang);
+  if (err && err.code === 'no-brain') return rt('brainNoneAvailable', null, lang);
+  return (err && err.message) || rt('brainNoneAvailable', null, lang);
+}
 
-  addMessage(text, 'user', image);
+
+/* Failure reason in the app language (v0.4.9: never silent fallback). */
+const REASON_KEYS = {
+  'rate-limit': 'reasonRateLimit', 'invalid-key': 'reasonInvalidKey',
+  network: 'reasonNetwork', server: 'reasonServer',
+  'bad-request': 'reasonBadRequest', empty: 'reasonEmpty', unknown: 'reasonUnknown',
+};
+function attemptReasonText(attempt, lang) {
+  return rt(REASON_KEYS[failureReasonCode(attempt)] || 'reasonUnknown', null, lang);
+}
+/* Groq caps base64 images at 4MB (formats jpeg/png/gif/webp). */
+async function prepareVisionImage(dataUrl, maxEdge = 1568, maxLen = 3_000_000) {
+  /* v0.4.10: ALWAYS re-encode to JPEG <=1568px and <=~3MB base64
+     before Groq, whatever the original format/size (webp/heic/svg
+     or a just-under-threshold PNG could 400 on scout). Shrink
+     quality, then dimensions, until it fits. Null = undecodable. */
+  try {
+    const img = new Image();
+    await new Promise((resolve, reject) => {
+      img.onload = resolve; img.onerror = reject; img.src = dataUrl;
+    });
+    let scale = Math.min(1, maxEdge / Math.max(img.naturalWidth, img.naturalHeight));
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      for (const q of (maxLen < 100000 ? [0.5, 0.4, 0.3] : [0.85, 0.7, 0.55])) {
+        const out = canvas.toDataURL('image/jpeg', q);
+        if (out.length <= maxLen) return out;
+      }
+      scale *= 0.7;
+    }
+    return null;
+  } catch (_) { return null; }
+}
+/* Vision queue (v0.4.9): cloud brains cloned onto vision models
+   (Groq key -> llama-4-scout automatically), plus a local Ollama
+   vision model if one is installed (moondream/llava/...). Empty
+   queue = honest guidance, never a text-model hallucination. */
+async function buildVisionQueue(s) {
+  /* v0.5.1 chain: 1) Gemini/OpenRouter/OpenAI key (Groq has NO
+     free vision anymore), 2) local Ollama vision model if
+     installed (moondream...), 3) Pollinations no-key attempt
+     (tiny image; unreliable free tier, falls through honestly),
+     4) empty -> moondream guidance. OpenRouter model resolved
+     dynamically from /models so retired ids never get called. */
+  let localVisionModel = null;
+  const localBrain = (s.brains || []).find((b) => b.kind === 'local');
+  if (s.mode !== 'cloud') {
+    /* Always probe Ollama directly (v0.6.0): moondream pulled but
+       no local brain configured must still be found, no restart. */
+    const probe = await probeOllamaVision(localBrain, (url, opts) => fetch(url, opts));
+    localVisionModel = probe.model;
+    window.__nemoVisionDetail = probe.detail;
+  }
+  let queue = visionBrains(s.brains, { localVisionModel });
+  if (localVisionModel && !queue.some((b) => b.kind === 'local')) {
+    queue.push({ name: 'Ollama Vision', kind: 'local', vision: true,
+      baseUrl: (localBrain && localBrain.baseUrl) || 'http://localhost:11434/v1',
+      model: localVisionModel, apiKey: '' });
+  }
+  for (const b of queue) {
+    if ((b.baseUrl || '').includes('openrouter.ai')) {
+      const dyn = await resolveDynamicVisionModel(b, (url, opts) => fetch(url, opts));
+      if (dyn) b.model = dyn;
+    }
+  }
+  // Key brains first, local vision second (stable within groups).
+  queue = [...queue.filter((b) => b.kind !== 'local'),
+           ...queue.filter((b) => b.kind === 'local')];
+  if (s.mode === 'local') queue = queue.filter((b) => b.kind === 'local');
+  if (s.mode === 'cloud') queue = queue.filter((b) => b.kind !== 'local');
+  if (!navigator.onLine) queue = queue.filter((b) => b.kind === 'local');
+  else if (s.mode !== 'local') queue.push({ ...POLLINATIONS_VISION });
+  return queue;
+}
+/* Provider detail as an expandable note (v0.5.1): the reply stays
+   in the user's language; raw English detail hides behind a tap. */
+function appendProviderDetail(div, detail) {
+  if (!div || !detail) return;
+  const det = document.createElement('details');
+  det.className = 'provider-detail';
+  const sum = document.createElement('summary');
+  sum.textContent = rt('providerDetails');
+  const body = document.createElement('div');
+  body.dir = 'ltr'; body.textContent = detail;
+  det.append(sum, body);
+  div.after(det);
+}
+/* One-tap moondream offer under vision guidance. */
+function appendMoondreamOffer(div) {
+  if (!div || div.dataset.moondream) return;
+  div.dataset.moondream = '1';
+  const row = document.createElement('div'); row.className = 'regen-row';
+  const btn = document.createElement('button');
+  btn.type = 'button'; btn.className = 'regen-btn moondream-btn';
+  btn.textContent = '⬇ moondream';
+  btn.title = rt('copyMoondream'); btn.setAttribute('aria-label', rt('copyMoondream'));
+  btn.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText('ollama pull moondream'); } catch (_) {}
+    btn.textContent = '✓ ollama pull moondream';
+  });
+  row.appendChild(btn);
+  div.after(row);
+}
+
+
+/* ---- Image tools (v0.4.10): generation + verify-before-send,
+   OCR, QR/barcode, convert/compress. Generation is free-first
+   (Pollinations, no key); OpenAI image model is fallback if a key
+   is saved. Every generated image is checked by a vision brain
+   before the user sees it; mismatch regenerates once. */
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader(); r.onload = () => resolve(r.result);
+    r.onerror = reject; r.readAsDataURL(blob);
+  });
+}
+let lastImageSeed = null;
+async function generateImageOnce(prompt, s, attempt = 0) {
+  /* ↻ image: seed guaranteed different from previous generation. */
+  const seed = Regen.freshSeed(lastImageSeed);
+  lastImageSeed = seed;
+  try {
+    if (window.desktop && window.desktop.fetchGeneratedImage) {
+      const r = await window.desktop.fetchGeneratedImage(ImageGen.pollinationsUrl(prompt, seed));
+      if (!r.ok) {
+        let detail = r.error || `HTTP ${r.status}`;
+        try { const j = JSON.parse(detail); detail = (j.error && j.error.message) || detail; }
+        catch (_) { const m = /"message"\s*:\s*"([^"]+)"/.exec(detail); if (m) detail = m[1]; }
+        throw new Error(detail);
+      }
+      return r.dataUrl;
+    }
+    const res = await fetch(ImageGen.pollinationsUrl(prompt, seed));
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try { const j = await res.json(); detail = (j.error && j.error.message) || detail; } catch (_) {}
+      throw new Error(detail);
+    }
+    return await blobToDataUrl(await res.blob());
+  } catch (err) {
+    const oa = (s.brains || []).find((b) => b.apiKey && /api\.openai\.com/.test(b.baseUrl || ''));
+    /* Pollinations free tier: 1 image / 45s. Wait out the limit
+       once instead of failing the user. */
+    const retryAfter = /Retry after (\d+)s/i.exec(String(err.message || ''));
+    if (attempt === 0 && retryAfter) {
+      await new Promise((r) => setTimeout(r, Math.min(55, Number(retryAfter[1]) + 2) * 1000));
+      return generateImageOnce(prompt, s, 1);
+    }
+    if (!oa) throw err;
+    const res = await fetch(`${String(oa.baseUrl).replace(/\/$/, '')}/images/generations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${oa.apiKey}` },
+      body: JSON.stringify({ model: 'gpt-image-1', prompt, size: '1024x1024' }),
+    });
+    if (!res.ok) throw new Error(`OpenAI images HTTP ${res.status}`);
+    const j = await res.json();
+    const b64 = j.data && j.data[0] && j.data[0].b64_json;
+    if (!b64) throw err;
+    return `data:image/png;base64,${b64}`;
+  }
+}
+async function enhanceImagePrompt(text, agent) {
+  try {
+    const r = await askBrain(agent,
+      'Turn this image request into ONE detailed English image-generation prompt. '
+      + 'Reply with ONLY the prompt, no quotes, no explanation. Request: ' + text,
+      null, [], null);
+    const p = r.text.trim().replace(/^["']|["']$/g, '');
+    return p.length > 3 ? p.slice(0, 800) : text;
+  } catch (_) { return text; }
+}
+async function verifyGeneratedImage(dataUrl, request, agent, s) {
+  const queue = await buildVisionQueue(s);
+  if (!queue.length) return null;
+  const img = await prepareVisionImage(dataUrl);
+  if (!img) return null;
+  const tiny = await prepareVisionImage(dataUrl, 256, 12000);
+  const r = await askBrain(agent, ImageGen.verifyPrompt(request, Lang.nameFor(currentReplyLang)), img, [], null, '', false, queue, null, tiny);
+  return ImageGen.parseVerdict(r.text);
+}
+async function canvasTransform(dataUrl, { format = 'jpg', maxEdge = 4096, quality = 0.85 } = {}) {
+  const img = new Image();
+  await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = reject; img.src = dataUrl; });
+  const scale = Math.min(1, maxEdge / Math.max(img.naturalWidth, img.naturalHeight));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+  const ctx = canvas.getContext('2d');
+  if (format === 'jpg') { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const mime = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }[format] || 'image/jpeg';
+  return canvas.toDataURL(mime, quality);
+}
+async function handleImageTool(intent, text, image, bubble, agent, images = [], webIndex = 0) {
+  const s = loadSettings();
+  const finishText = (reply) => { bubble.remove(); const d = addMessage(reply, 'assistant'); attachRegenerate(d); return d; };
+  const finishImage = (note, dataUrl) => { bubble.remove();
+    const div = addMessage(note, 'assistant', dataUrl); attachRegenerate(div);
+    const im = div.querySelector('img'); if (im) im.addEventListener('load', smoothScrollToBottom);
+    setTimeout(smoothScrollToBottom, 350); return div; };
+  if (intent.type !== 'generate' && intent.type !== 'websearch' && !image) { finishText(rt('attachImageFirst')); return; }
+  if (intent.type === 'websearch') {
+    if (!navigator.onLine) { finishText(rt('imageGenFailed', { reason: rt('reasonNetwork') })); return; }
+    bubble.textContent = rt('searchingWebImage');
+    const q = intent.query || text;
+    let results = [];
+    try {
+      const wikiUrl = 'https://commons.wikimedia.org/w/api.php?' + new URLSearchParams({
+        action: 'query', generator: 'search', gsrsearch: q, gsrnamespace: '6',
+        gsrlimit: '10', prop: 'imageinfo', iiprop: 'url|extmetadata',
+        iiurlwidth: '800', format: 'json', origin: '*',
+      });
+      const wr = await fetch(wikiUrl);
+      if (wr.ok) results = ImageGen.parseWikimedia(await wr.json());
+    } catch (_) {}
+    if (results.length < 3) {
+      try {
+        const or = await fetch('https://api.openverse.org/v1/images/?'
+          + new URLSearchParams({ q, page_size: '10' }));
+        if (or.ok) results = results.concat(ImageGen.parseOpenverse(await or.json()));
+      } catch (_) {}
+    }
+    if (!results.length) { finishText(rt('webImageNone')); return; }
+    let idx = Math.min(webIndex, results.length - 1);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const item = results[idx];
+      let dataUrl = null;
+      try {
+        const ir = await fetch(item.imageUrl);
+        if (ir.ok) dataUrl = await blobToDataUrl(await ir.blob());
+      } catch (_) {}
+      if (!dataUrl) { idx = (idx + 1) % results.length; continue; }
+      /* Relevance check with the vision chain when available. */
+      let verdict = null;
+      try { verdict = await verifyGeneratedImage(dataUrl, q, agent, s); } catch (_) {}
+      if (verdict && !verdict.match && attempt === 0 && results.length > 1) {
+        idx = (idx + 1) % results.length; continue;
+      }
+      const div = finishImage(rt('webImageCaption', { title: item.title }), dataUrl);
+      const row = document.createElement('div'); row.className = 'sources';
+      const chip = document.createElement('button');
+      chip.type = 'button'; chip.className = 'source-chip';
+      chip.textContent = rt('webImageSource', { site: item.site, license: item.license });
+      chip.title = item.sourceUrl;
+      chip.addEventListener('click', () => {
+        if (window.desktop && window.desktop.openExternal) window.desktop.openExternal(item.sourceUrl);
+        else window.open(item.sourceUrl, '_blank', 'noopener');
+      });
+      row.appendChild(chip);
+      div.after(row);
+      return;
+    }
+    finishText(rt('webImageNone'));
+    return;
+  }
+  if (intent.type === 'generate') {
+    if (!navigator.onLine) { finishText(rt('imageGenFailed', { reason: rt('reasonNetwork') })); return; }
+    bubble.textContent = rt('drawingImage');
+    const prompt = await enhanceImagePrompt(text, agent);
+    let dataUrl;
+    try { dataUrl = await generateImageOnce(prompt, s); }
+    catch (err) { finishText(rt('imageGenFailed', { reason: String(err.message || err).slice(0, 160) })); return; }
+    bubble.textContent = rt('verifyingImage');
+    let verdict = null;
+    try { verdict = await verifyGeneratedImage(dataUrl, text, agent, s); } catch (_) {}
+    if (verdict && verdict.match) { finishImage(rt('imageVerified'), dataUrl); return; }
+    if (verdict && !verdict.match) {
+      bubble.textContent = rt('drawingImage');
+      try {
+        const retry = await generateImageOnce(verdict.correctedPrompt || prompt, s);
+        bubble.textContent = rt('verifyingImage');
+        let v2 = null;
+        try { v2 = await verifyGeneratedImage(retry, text, agent, s); } catch (_) {}
+        if (v2 && v2.match) { finishImage(rt('imageVerified'), retry); return; }
+        finishImage(rt('imageMismatch', { issues: (v2 && v2.issues) || verdict.issues || '—' }), retry);
+        return;
+      } catch (_) {
+        finishImage(rt('imageMismatch', { issues: verdict.issues || '—' }), dataUrl); return;
+      }
+    }
+    finishImage(rt('imageUnverified'), dataUrl); return;
+  }
+  if (intent.type === 'ocr') {
+    const queue = await buildVisionQueue(s);
+    if (!queue.length) { appendMoondreamOffer(finishText(rt('visionNoModel'))); return; }
+    const img = await prepareVisionImage(image);
+    if (!img) { finishText(rt('visionBadImage')); return; }
+    try {
+      const tiny = await prepareVisionImage(image, 256, 12000);
+      const r = await askBrain(agent, ImageGen.OCR_PROMPT, img, [], null, '', false, queue, null, tiny);
+      finishText(r.text.trim() === '[no text]' ? rt('ocrNoText') : r.text.trim());
+    } catch (err) {
+      const failed = (err.attempts || []).find((a) => !a.ok);
+      const reply = rt('visionFailed', { name: failed ? failed.name : 'Vision', reason: attemptReasonText(failed) });
+      const detail = [...(err.attempts || [])].reverse().find((a) => !a.ok && a.detail);
+      appendProviderDetail(finishText(reply), detail && detail.detail);
+      appendMoondreamOffer(messagesEl.querySelector('.msg-assistant:last-of-type'));
+    }
+    return;
+  }
+  if (intent.type === 'qr') {
+    let value = null;
+    try {
+      if ('BarcodeDetector' in window) {
+        const bmp = await createImageBitmap(await (await fetch(image)).blob());
+        const codes = await new window.BarcodeDetector().detect(bmp);
+        if (codes.length) value = codes[0].rawValue;
+      }
+    } catch (_) {}
+    if (!value) {
+      const queue = await buildVisionQueue(s);
+      if (queue.length) {
+        try {
+          const img = await prepareVisionImage(image);
+          const r = await askBrain(agent,
+            'Read any QR code or barcode in this image. Reply ONLY with its exact content, or exactly [none].',
+            img, [], null, '', false, queue);
+          if (r.text.trim() !== '[none]') value = r.text.trim();
+        } catch (_) {}
+      }
+    }
+    finishText(value ? rt('qrResult', { value }) : rt('qrNone')); return;
+  }
+
+  const loadImg = (src) => new Promise((resolve, reject) => {
+    const im = new Image(); im.onload = () => resolve(im); im.onerror = reject; im.src = src;
+  });
+  if (intent.type === 'palette') {
+    try {
+      const im = await loadImg(image);
+      const c = document.createElement('canvas'); c.width = 120; c.height = 120;
+      const x = c.getContext('2d'); x.drawImage(im, 0, 0, 120, 120);
+      const colors = ImageGen.extractPalette(x.getImageData(0, 0, 120, 120).data, 5);
+      finishText(rt('paletteResult', { colors: '\u2066' + colors.join('  ') + '\u2069' }));
+    } catch (_) { finishText(rt('visionBadImage')); }
+    return;
+  }
+  if (intent.type === 'bgremove') {
+    try {
+      const im = await loadImg(image);
+      const scale = Math.min(1, 1024 / Math.max(im.naturalWidth, im.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(im.naturalWidth * scale); c.height = Math.round(im.naturalHeight * scale);
+      const x = c.getContext('2d'); x.drawImage(im, 0, 0, c.width, c.height);
+      const d = x.getImageData(0, 0, c.width, c.height); const px = d.data;
+      const corners = [[0,0],[c.width-1,0],[0,c.height-1],[c.width-1,c.height-1]]
+        .map(([cx,cy]) => { const i=(cy*c.width+cx)*4; return [px[i],px[i+1],px[i+2]]; });
+      const bg = [0,1,2].map((ch) => corners.reduce((a,v)=>a+v[ch],0)/4);
+      const seen = new Uint8Array(c.width*c.height); const stack = [0,c.width-1,(c.height-1)*c.width,c.width*c.height-1];
+      const tol = 42;
+      while (stack.length) {
+        const idx = stack.pop(); if (seen[idx]) continue; seen[idx]=1;
+        const i = idx*4;
+        const dist = Math.hypot(px[i]-bg[0], px[i+1]-bg[1], px[i+2]-bg[2]);
+        if (dist > tol) continue;
+        px[i+3] = 0;
+        const cx = idx % c.width, cy = Math.floor(idx / c.width);
+        if (cx>0) stack.push(idx-1); if (cx<c.width-1) stack.push(idx+1);
+        if (cy>0) stack.push(idx-c.width); if (cy<c.height-1) stack.push(idx+c.width);
+      }
+      x.putImageData(d, 0, 0);
+      finishImage(rt('bgRemoved'), c.toDataURL('image/png'));
+    } catch (_) { finishText(rt('visionBadImage')); }
+    return;
+  }
+  if (intent.type === 'upscale') {
+    try {
+      const im = await loadImg(image);
+      const w = Math.min(2048, im.naturalWidth*2), h = Math.round(w*im.naturalHeight/im.naturalWidth);
+      const c = document.createElement('canvas'); c.width=w; c.height=h;
+      const x = c.getContext('2d'); x.imageSmoothingEnabled=true; x.imageSmoothingQuality='high';
+      x.drawImage(im,0,0,w,h);
+      const d = x.getImageData(0,0,w,h), src = new Uint8ClampedArray(d.data), px = d.data;
+      const kernel = [0,-0.35,0,-0.35,2.4,-0.35,0,-0.35,0];
+      for (let cy=1; cy<h-1; cy++) for (let cx=1; cx<w-1; cx++) {
+        const i=(cy*w+cx)*4;
+        for (let ch=0; ch<3; ch++) { let v=0,k=0;
+          for (let dy=-1;dy<=1;dy++) for (let dx=-1;dx<=1;dx++) v += src[((cy+dy)*w+cx+dx)*4+ch]*kernel[k++];
+          px[i+ch]=v; }
+      }
+      x.putImageData(d,0,0);
+      finishImage(rt('upscaled',{w,h}), c.toDataURL('image/jpeg',0.9));
+    } catch (_) { finishText(rt('visionBadImage')); }
+    return;
+  }
+  if (intent.type === 'overlay') {
+    try {
+      const im = await loadImg(image);
+      const c=document.createElement('canvas'); c.width=im.naturalWidth; c.height=im.naturalHeight;
+      const x=c.getContext('2d'); x.drawImage(im,0,0);
+      const size=Math.max(28, Math.round(c.width/14));
+      x.font=`700 ${size}px system-ui, sans-serif`; x.textAlign='center';
+      const tw=x.measureText(intent.text).width;
+      x.fillStyle='rgba(0,0,0,0.45)';
+      x.fillRect((c.width-tw)/2-18, c.height-size*2.1, tw+36, size*1.5);
+      x.fillStyle='#ffffff'; x.fillText(intent.text, c.width/2, c.height-size*0.95);
+      finishImage(rt('overlayDone'), c.toDataURL('image/jpeg',0.9));
+    } catch (_) { finishText(rt('visionBadImage')); }
+    return;
+  }
+  if (intent.type === 'social') {
+    try {
+      const preset = ImageGen.SOCIAL_PRESETS[intent.preset];
+      const im = await loadImg(image);
+      const c=document.createElement('canvas'); c.width=preset.w; c.height=preset.h;
+      const x=c.getContext('2d');
+      const scale=Math.max(preset.w/im.naturalWidth, preset.h/im.naturalHeight);
+      const w=im.naturalWidth*scale, h=im.naturalHeight*scale;
+      x.drawImage(im,(preset.w-w)/2,(preset.h-h)/2,w,h);
+      finishImage(rt('socialDone',{preset:intent.preset,w:preset.w,h:preset.h}), c.toDataURL('image/jpeg',0.9));
+    } catch (_) { finishText(rt('visionBadImage')); }
+    return;
+  }
+  if (intent.type === 'collage') {
+    const list = images.length ? images : (image ? [image] : []);
+    if (list.length < 2) { finishText(rt('collageNeedMore')); return; }
+    try {
+      const cols = Math.ceil(Math.sqrt(list.length)), rows = Math.ceil(list.length/cols);
+      const cell = 512, c=document.createElement('canvas');
+      c.width=cols*cell; c.height=rows*cell;
+      const x=c.getContext('2d'); x.fillStyle='#111'; x.fillRect(0,0,c.width,c.height);
+      for (let i=0;i<list.length;i++) {
+        const im=await loadImg(list[i]);
+        const scale=Math.max(cell/im.naturalWidth, cell/im.naturalHeight);
+        const w=im.naturalWidth*scale, h=im.naturalHeight*scale;
+        x.save(); x.beginPath(); x.rect((i%cols)*cell, Math.floor(i/cols)*cell, cell, cell); x.clip();
+        x.drawImage(im,(i%cols)*cell+(cell-w)/2, Math.floor(i/cols)*cell+(cell-h)/2,w,h); x.restore();
+      }
+      finishImage(rt('collageDone',{count:list.length}), c.toDataURL('image/jpeg',0.9));
+    } catch (_) { finishText(rt('visionBadImage')); }
+    return;
+  }
+  if (intent.type === 'chart') {
+    const queue = await buildVisionQueue(s);
+    if (!queue.length) { appendMoondreamOffer(finishText(rt('visionNoModel'))); return; }
+    try {
+      const img = await prepareVisionImage(image);
+      const r = await askBrain(agent, ImageGen.chartPrompt(Lang.nameFor(currentReplyLang)) + ' User request: ' + text, img, [], null, '', false, queue);
+      finishText(r.text.trim());
+    } catch (_) { finishText(rt('visionFailed',{name:'Vision',reason:rt('reasonBadRequest')})); }
+    return;
+  }
+  if (intent.type === 'edit') {
+    if (!navigator.onLine) { finishText(rt('imageGenFailed',{reason:rt('reasonNetwork')})); return; }
+    bubble.textContent = rt('drawingImage');
+    let description = '';
+    try {
+      const queue = await buildVisionQueue(s);
+      if (queue.length) {
+        const img = await prepareVisionImage(image);
+        const r = await askBrain(agent,'Describe this image in detail in English for image regeneration: subject, pose, clothes, background, style, colors. Only the description.',img,[],null,'',false,queue);
+        description = r.text.trim();
+      }
+    } catch (_) {}
+    const stylePhrase = intent.style || ImageGen.parseStyle(text);
+    const prompt = await enhanceImagePrompt(
+      (description ? 'Original image: '+description+'. ' : '')
+      + 'Edit request: ' + text
+      + (stylePhrase ? '. Convert the whole image to this style, keeping the same subject and composition: ' + stylePhrase : ''), agent);
+    let dataUrl;
+    try { dataUrl = await generateImageOnce(prompt, s); }
+    catch (err) { finishText(rt('imageGenFailed',{reason:String(err.message||err).slice(0,160)})); return; }
+    bubble.textContent = rt('verifyingImage');
+    let verdict=null;
+    try { verdict = await verifyGeneratedImage(dataUrl, text, agent, s); } catch (_) {}
+    if (verdict && verdict.match) { finishImage(rt('imageVerified'), dataUrl); return; }
+    if (verdict && !verdict.match) {
+      try {
+        const retry = await generateImageOnce(verdict.correctedPrompt || prompt, s);
+        let v2=null; try { v2 = await verifyGeneratedImage(retry, text, agent, s); } catch (_) {}
+        if (v2 && v2.match) { finishImage(rt('imageVerified'), retry); return; }
+        finishImage(rt('imageMismatch',{issues:(v2&&v2.issues)||verdict.issues||'—'}), retry); return;
+      } catch (_) {}
+    }
+    finishImage(verdict ? rt('imageMismatch',{issues:verdict.issues||'—'}) : rt('imageUnverified'), dataUrl);
+    return;
+  }
+  if (intent.type === 'convert') {
+    try { finishImage(rt('imageConverted', { format: intent.format.toUpperCase() }),
+      await canvasTransform(image, { format: intent.format })); }
+    catch (_) { finishText(rt('visionBadImage')); }
+    return;
+  }
+  if (intent.type === 'compress') {
+    try {
+      const before = Math.round(image.length * 0.75 / 1024);
+      let out = await canvasTransform(image, { format: 'jpg', maxEdge: 1024, quality: 0.7 });
+      if (out.length >= image.length) out = await canvasTransform(image, { format: 'jpg', maxEdge: 768, quality: 0.55 });
+      const after = Math.round(out.length * 0.75 / 1024);
+      finishImage(rt('imageCompressed', { before, after }), out);
+    } catch (_) { finishText(rt('visionBadImage')); }
+  }
+}
+
+/* ---- Video suite (v0.6.0): everything images got, for video.
+   Engine is local: canvas + MediaRecorder (WebM, MP4 when the
+   Chromium build supports it), frames via canvas, speech via the
+   existing local Whisper, MP3 via bundled lamejs. No FFmpeg
+   binary to install (ffmpeg-static is GPL + ~80MB/platform).
+   Generation: free true text-to-video does not exist in Dec 2026
+   (Pollinations video is paid-only, verified 401 without key) —
+   Gemini Veo runs if a Gemini key is saved; otherwise an honest
+   animated video (Ken Burns over a generated image) at the exact
+   requested duration, verified by frame before sending. */
+let attachedVideo = null;   // {blob, url, name}
+let attachedVideos = [];    // all attached (merge)
+let attachedAudio = null;   // {blob, url, name} for replace-audio
+function downloadBlob(blob, mime, prefix) {
+  const filename = Video.downloadFilename(mime || blob.type, new Date(), prefix);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  return filename;
+}
+function makeMediaDownloadButton(blob, mime, prefix, titleKey) {
+  const btn = document.createElement('button');
+  btn.type = 'button'; btn.className = 'attachment-download';
+  btn.title = t(titleKey || 'downloadVideo');
+  btn.setAttribute('aria-label', t(titleKey || 'downloadVideo'));
+  btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg>';
+  btn.addEventListener('click', async () => {
+    if (blob) { downloadBlob(blob, mime, prefix); return; }
+    try { const r = await fetch(btn.dataset.url); downloadBlob(await r.blob(), mime, prefix); }
+    catch (_) { renderMessage(rt('videoToolFailed', { reason: rt('reasonNetwork') }), 'system'); }
+  });
+  return btn;
+}
+function loadVideoEl(src) {
+  return new Promise((resolve, reject) => {
+    const el = document.createElement('video');
+    el.muted = true; el.playsInline = true; el.preload = 'auto';
+    el.crossOrigin = 'anonymous';
+    el.onloadedmetadata = () => resolve(el);
+    el.onerror = () => reject(new Error('video load failed'));
+    el.src = src;
+  });
+}
+async function probeVideo(blobOrUrl) {
+  const url = typeof blobOrUrl === 'string' ? blobOrUrl : URL.createObjectURL(blobOrUrl);
+  try {
+    const el = await loadVideoEl(url);
+    let dur = el.duration;
+    if (!Number.isFinite(dur)) { // MediaRecorder WebM often reports Infinity
+      el.currentTime = 1e7;
+      await new Promise((r) => { el.ontimeupdate = r; setTimeout(r, 800); });
+      dur = el.duration;
+    }
+    return { duration: Number.isFinite(dur) ? dur : 0,
+      width: el.videoWidth, height: el.videoHeight };
+  } finally { if (typeof blobOrUrl !== 'string') URL.revokeObjectURL(url); }
+}
+function pickVideoRecorderMime(format, hasAudio = true) {
+  /* Codec list must match the tracks: vp9,opus with no audio track
+     makes MediaRecorder.start() throw (live-test finding). */
+  const candidates = format === 'mp4'
+    ? (hasAudio ? ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4']
+      : ['video/mp4;codecs=avc1.640028', 'video/mp4'])
+    : (hasAudio ? ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+      : ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']);
+  for (const m of candidates) {
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m;
+  }
+  return '';
+}
+/* Record a canvas animation for exactly durationSec (wall clock),
+   optionally mixing an audio stream. Returns {blob,mime}. */
+async function recordCanvas(opts) {
+  try {
+    return await recordCanvasOnce(opts);
+  } catch (err) {
+    if (opts.audioStream) return recordCanvasOnce({ ...opts, audioStream: null });
+    throw err;
+  }
+}
+function recordCanvasOnce({ width, height, durationSec, draw, audioStream = null,
+  bitrate = 2_500_000, format = 'webm' }) {
+  return new Promise((resolve, reject) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = width; canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    const stream = canvas.captureStream(30);
+    if (audioStream) audioStream.getAudioTracks().forEach((tr) => stream.addTrack(tr));
+    const mime = pickVideoRecorderMime(format, !!audioStream);
+    let rec;
+    try {
+      rec = new MediaRecorder(stream, { mimeType: mime || undefined,
+        videoBitsPerSecond: bitrate,
+        ...(audioStream ? { audioBitsPerSecond: 128000 } : {}) });
+    } catch (err) { reject(err); return; }
+    const chunks = [];
+    rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+    rec.onstop = () => resolve({ blob: new Blob(chunks, { type: rec.mimeType || mime || 'video/webm' }),
+      mime: rec.mimeType || mime || 'video/webm' });
+    rec.onerror = (e) => reject(e.error || new Error('recorder error'));
+    const origStart = rec.start.bind(rec);
+    rec.start = (ts) => { try { origStart(ts); } catch (err) { reject(err); } };
+    const t0 = performance.now();
+    let stopped = false;
+    const frame = () => {
+      const elapsed = (performance.now() - t0) / 1000;
+      draw(ctx, Math.min(1, elapsed / durationSec), elapsed);
+      if (elapsed >= durationSec) {
+        if (!stopped) { stopped = true; try { rec.stop(); } catch (_) {} }
+        return;
+      }
+      requestAnimationFrame(frame);
+    };
+    draw(ctx, 0, 0);
+    rec.start(200);
+    requestAnimationFrame(frame);
+    setTimeout(() => { if (!stopped) { stopped = true; try { rec.stop(); } catch (_) {} } },
+      durationSec * 1000 + 3000);
+  });
+}
+function drawCover(ctx, el, w, h) {
+  const vw = el.videoWidth || el.naturalWidth, vh = el.videoHeight || el.naturalHeight;
+  if (!vw || !vh) return;
+  const scale = Math.max(w / vw, h / vh);
+  const dw = vw * scale, dh = vh * scale;
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
+  ctx.drawImage(el, (w - dw) / 2, (h - dh) / 2, dw, dh);
+}
+function drawCaption(ctx, text, w, h) {
+  if (!text) return;
+  const size = Math.max(20, Math.round(w / 22));
+  ctx.font = `700 ${size}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  const words = String(text).split(/\s+/);
+  const lines = []; let line = '';
+  for (const word of words) {
+    if (ctx.measureText(`${line} ${word}`).width > w * 0.86 && line) { lines.push(line); line = word; }
+    else line = line ? `${line} ${word}` : word;
+  }
+  if (line) lines.push(line);
+  const shown = lines.slice(-2);
+  const bh = shown.length * size * 1.35 + 16;
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(w * 0.05, h - bh - 14, w * 0.9, bh);
+  ctx.fillStyle = '#fff';
+  shown.forEach((l, i) => ctx.fillText(l, w / 2, h - bh + 8 + (i + 1) * size * 1.25));
+}
+/* Process one or more clips through canvas+recorder: trim, speed,
+   merge, mute/replace audio, resize, overlay, captions, convert,
+   compress — one pipeline. Exact output duration when asked
+   (loops the clip to fill, trims to cut). */
+async function processClips(clips, opts = {}) {
+  const els = [];
+  for (const clip of clips) {
+    const url = clip.url || URL.createObjectURL(clip.blob);
+    const el = await loadVideoEl(url);
+    els.push({ ...clip, el, url, ownUrl: !clip.url,
+      start: clip.start || 0,
+      end: clip.end && clip.end > (clip.start || 0) ? clip.end : el.duration,
+      speed: clip.speed || 1 });
+  }
+  const first = els[0];
+  let width = opts.width, height = opts.height;
+  if (!width || !height) {
+    const scale = Math.min(1, (opts.maxEdge || 1280)
+      / Math.max(first.el.videoWidth, first.el.videoHeight));
+    width = Math.max(2, Math.round(first.el.videoWidth * scale / 2) * 2);
+    height = Math.max(2, Math.round(first.el.videoHeight * scale / 2) * 2);
+  }
+  const clipWall = els.reduce((a, c) => a + (c.end - c.start) / c.speed, 0);
+  const totalWall = opts.exactDuration || clipWall;
+  let audioCtx = null, audioStream = null, replaceEl = null;
+  if (!opts.mute) {
+    try {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') await audioCtx.resume().catch(() => {});
+      const dest = audioCtx.createMediaStreamDestination();
+      audioStream = dest.stream;
+      if (opts.replaceAudioBlob) {
+        replaceEl = document.createElement('audio');
+        replaceEl.src = URL.createObjectURL(opts.replaceAudioBlob);
+        replaceEl.loop = true;
+        audioCtx.createMediaElementSource(replaceEl).connect(dest);
+      } else {
+        for (const c of els) {
+          try { audioCtx.createMediaElementSource(c.el).connect(dest); } catch (_) {}
+        }
+      }
+    } catch (_) { audioStream = null; }
+  }
+  let current = null, clipIndex = -1, clipStartWall = 0;
+  const startClip = (i, wall) => {
+    clipIndex = i; clipStartWall = wall;
+    current = els[i % els.length];
+    current.el.currentTime = current.start;
+    current.el.playbackRate = current.speed;
+    current.el.muted = false;
+    current.el.play().catch(() => {});
+  };
+  const result = await recordCanvas({
+    width, height, durationSec: totalWall, audioStream,
+    bitrate: opts.bitrate || 2_500_000, format: opts.format || 'webm',
+    draw: (ctx, _p, elapsed) => {
+      if (!current) { startClip(0, 0); if (replaceEl) replaceEl.play().catch(() => {}); }
+      const c = current;
+      const localEnd = clipStartWall + (c.end - c.start) / c.speed;
+      if (elapsed >= localEnd - 0.03 && elapsed < totalWall - 0.05) {
+        c.el.pause();
+        startClip(clipIndex + 1, elapsed);
+      }
+      drawCover(ctx, current.el, width, height);
+      if (opts.overlayText) drawCaption(ctx, opts.overlayText, width, height);
+      if (opts.captions) {
+        const seg = opts.captions.find((g) => elapsed >= g.start && elapsed < g.end);
+        if (seg) drawCaption(ctx, seg.text, width, height);
+      }
+    },
+  });
+  els.forEach((c) => { c.el.pause(); if (c.ownUrl) URL.revokeObjectURL(c.url); });
+  if (replaceEl) replaceEl.pause();
+  if (audioCtx) audioCtx.close().catch(() => {});
+  const probe = await probeVideo(result.blob).catch(() => ({ duration: totalWall }));
+  return { ...result, duration: probe.duration || totalWall,
+    width: probe.width || width, height: probe.height || height };
+}
+async function extractFrame(blob, atSec, maxEdge = 1024) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const el = await loadVideoEl(url);
+    el.currentTime = Math.min(atSec, Math.max(0, (el.duration || 1) - 0.05));
+    await new Promise((r) => { el.onseeked = r; setTimeout(r, 1500); });
+    const scale = Math.min(1, maxEdge / Math.max(el.videoWidth, el.videoHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.max(2, Math.round(el.videoWidth * scale));
+    c.height = Math.max(2, Math.round(el.videoHeight * scale));
+    c.getContext('2d').drawImage(el, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.88);
+  } finally { URL.revokeObjectURL(url); }
+}
+async function framesGrid(blob, duration) {
+  const times = [0.08, 0.36, 0.64, 0.92].map((f) => duration * f);
+  const frames = [];
+  for (const tSec of times) frames.push(await extractFrame(blob, tSec, 640));
+  const c = document.createElement('canvas'); c.width = 1280; c.height = 720;
+  const ctx = c.getContext('2d'); ctx.fillStyle = '#111'; ctx.fillRect(0, 0, 1280, 720);
+  for (let i = 0; i < frames.length; i += 1) {
+    const im = new Image();
+    await new Promise((r) => { im.onload = r; im.onerror = r; im.src = frames[i]; });
+    const cellW = 640, cellH = 360;
+    const scale = Math.max(cellW / im.naturalWidth, cellH / im.naturalHeight);
+    const w = im.naturalWidth * scale, h = im.naturalHeight * scale;
+    ctx.save();
+    ctx.beginPath(); ctx.rect((i % 2) * cellW, Math.floor(i / 2) * cellH, cellW, cellH); ctx.clip();
+    ctx.drawImage(im, (i % 2) * cellW + (cellW - w) / 2,
+      Math.floor(i / 2) * cellH + (cellH - h) / 2, w, h);
+    ctx.restore();
+  }
+  return c.toDataURL('image/jpeg', 0.88);
+}
+async function decodeAudio16k(blob) {
+  const buf = await blob.arrayBuffer();
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  let decoded;
+  try { decoded = await ctx.decodeAudioData(buf.slice(0)); }
+  finally { ctx.close().catch(() => {}); }
+  const dur = decoded.duration;
+  const offline = new OfflineAudioContext(1, Math.ceil(dur * 16000), 16000);
+  const src = offline.createBufferSource();
+  src.buffer = decoded; src.connect(offline.destination); src.start();
+  const rendered = await offline.startRendering();
+  return { samples: rendered.getChannelData(0), duration: dur, decoded };
+}
+async function transcribeVideo(blob, s) {
+  const { samples, duration } = await decodeAudio16k(blob);
+  const chunkLen = 16000 * 110;
+  const parts = [];
+  for (let off = 0; off < samples.length; off += chunkLen) {
+    const slice = samples.slice(off, off + chunkLen);
+    let text = '';
+    if (window.desktop && window.desktop.transcribeLocal) {
+      const r = await window.desktop.transcribeLocal({
+        samples: slice, language: 'auto',
+        quality: s.micQuality || 'fast', online: navigator.onLine,
+        preferredLanguage: currentReplyLang,
+      });
+      if (r && r.ok) text = r.text || '';
+    }
+    if (!text) { // cloud Whisper via saved Groq/OpenAI key
+      const brain = (s.brains || []).find((b) => b.apiKey
+        && /(groq\.com|openai\.com)/.test(b.baseUrl || ''));
+      if (brain) {
+        const wav = encodeWav(slice, 16000);
+        const form = new FormData();
+        form.append('file', wav, 'audio.wav');
+        form.append('model', /groq/.test(brain.baseUrl) ? 'whisper-large-v3-turbo' : 'whisper-1');
+        const res = await fetch(`${String(brain.baseUrl).replace(/\/$/, '')}/audio/transcriptions`, {
+          method: 'POST', headers: { Authorization: `Bearer ${brain.apiKey}` }, body: form,
+        });
+        if (res.ok) text = (await res.json()).text || '';
+      }
+    }
+    if (text.trim()) parts.push(text.trim());
+  }
+  const text = parts.join(' ');
+  return { text, duration, segments: Video.segmentsFromText(text, duration) };
+}
+function encodeWav(samples, rate) {
+  const buffer = new ArrayBuffer(44 + samples.length * 2);
+  const v = new DataView(buffer);
+  const wstr = (o, str) => { for (let i = 0; i < str.length; i += 1) v.setUint8(o + i, str.charCodeAt(i)); };
+  wstr(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 2, true); wstr(8, 'WAVEfmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); wstr(36, 'data');
+  v.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i += 1) {
+    v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, samples[i])) * 32767, true);
+  }
+  return new Blob([buffer], { type: 'audio/wav' });
+}
+async function extractMp3(blob) {
+  const { decoded } = await decodeAudio16k(blob);
+  const rate = decoded.sampleRate;
+  const left = decoded.getChannelData(0);
+  const right = decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : left;
+  const enc = new window.lamejs.Mp3Encoder(2, rate, 128);
+  const parts = [];
+  const to16 = (ch, off, len) => {
+    const out = new Int16Array(len);
+    for (let i = 0; i < len; i += 1) out[i] = Math.max(-1, Math.min(1, ch[off + i] || 0)) * 32767;
+    return out;
+  };
+  for (let off = 0; off < left.length; off += 1152) {
+    const len = Math.min(1152, left.length - off);
+    const data = enc.encodeBuffer(to16(left, off, len), to16(right, off, len));
+    if (data.length) parts.push(new Uint8Array(data));
+  }
+  const end = enc.flush();
+  if (end.length) parts.push(new Uint8Array(end));
+  return new Blob(parts, { type: 'audio/mpeg' });
+}
+/* Gemini Veo when a Gemini key is saved (untested without a key —
+   labeled as such; failure falls back to the animated video). */
+async function generateVeo(prompt, durationSec, s) {
+  const brain = (s.brains || []).find((b) => b.apiKey
+    && /(generativelanguage\.googleapis\.com|gemini)/i.test(`${b.baseUrl} ${b.name}`));
+  if (!brain) return null;
+  const key = brain.apiKey;
+  const veoDur = durationSec <= 4 ? 4 : durationSec <= 6 ? 6 : 8;
+  const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/'
+    + 'veo-3.1-fast-generate-preview:predictLongRunning', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+    body: JSON.stringify({ instances: [{ prompt }],
+      parameters: { durationSeconds: veoDur, aspectRatio: '16:9' } }),
+  });
+  if (!res.ok) throw new Error(`Veo HTTP ${res.status}`);
+  let op = await res.json();
+  for (let i = 0; i < 60 && !op.done; i += 1) {
+    await new Promise((r) => setTimeout(r, 5000));
+    const pr = await fetch(`https://generativelanguage.googleapis.com/v1beta/${op.name}`,
+      { headers: { 'x-goog-api-key': key } });
+    if (!pr.ok) throw new Error(`Veo poll HTTP ${pr.status}`);
+    op = await pr.json();
+  }
+  const uri = op.response && op.response.generateVideoResponse
+    && op.response.generateVideoResponse.generatedSamples
+    && op.response.generateVideoResponse.generatedSamples[0]
+    && op.response.generateVideoResponse.generatedSamples[0].video
+    && op.response.generateVideoResponse.generatedSamples[0].video.uri;
+  if (!uri) throw new Error('Veo returned no video');
+  const vr = await fetch(uri, { headers: { 'x-goog-api-key': key } });
+  if (!vr.ok) throw new Error(`Veo download HTTP ${vr.status}`);
+  return vr.blob();
+}
+async function kenBurnsVideo(imageDataUrl, durationSec, seedVariant = 0) {
+  const im = new Image();
+  await new Promise((resolve, reject) => {
+    im.onload = resolve; im.onerror = reject; im.src = imageDataUrl;
+  });
+  const width = 1280, height = 720;
+  const dir = seedVariant % 2 === 0 ? 1 : -1;
+  return recordCanvas({
+    width, height, durationSec: durationSec + 0.45, bitrate: 3_000_000,
+    draw: (ctx, p) => {
+      const scale = Math.max(width / im.naturalWidth, height / im.naturalHeight)
+        * (1.02 + 0.16 * p);
+      const w = im.naturalWidth * scale, h = im.naturalHeight * scale;
+      const x = (width - w) / 2 + dir * (p - 0.5) * width * 0.05;
+      const y = (height - h) / 2 - (p - 0.5) * height * 0.03;
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(im, x, y, w, h);
+    },
+  });
+}
+async function handleVideoTool(intent, text, bubble, agent, ctx) {
+  const s = loadSettings();
+  const finishText = (reply) => { bubble.remove(); const d = addMessage(reply, 'assistant'); attachRegenerate(d); return d; };
+  const finishVideo = (note, blob, mime, remoteUrl = null) => {
+    bubble.remove();
+    const div = addMessage(note, 'assistant', null, null, null,
+      { type: 'video', blob, mime: mime || (blob && blob.type) || 'video/webm', url: remoteUrl });
+    attachRegenerate(div);
+    setTimeout(smoothScrollToBottom, 350);
+    return div;
+  };
+  const videos = ctx.videos || [];
+  const video = videos[0] || null;
+  try {
+    if (intent.type === 'websearch') {
+      if (!navigator.onLine) { finishText(rt('videoGenFailed', { reason: rt('reasonNetwork') })); return; }
+      bubble.textContent = rt('searchingWebVideo');
+      const q = intent.query || text;
+      let results = [];
+      try {
+        const url = 'https://commons.wikimedia.org/w/api.php?' + new URLSearchParams({
+          action: 'query', generator: 'search',
+          gsrsearch: `${q} filetype:video`, gsrnamespace: '6', gsrlimit: '10',
+          prop: 'videoinfo', viprop: 'url|derivatives|extmetadata',
+          format: 'json', origin: '*',
+        });
+        const r = await fetch(url);
+        if (r.ok) results = Video.parseWikimediaVideo(await r.json());
+      } catch (_) {}
+      if (!results.length) { finishText(rt('webVideoNone')); return; }
+      const item = results[Math.min(ctx.webIndex || 0, results.length - 1)];
+      const div = finishVideo(rt('webVideoCaption', { title: item.title }), null, 'video/webm', item.videoUrl);
+      const row = document.createElement('div'); row.className = 'sources';
+      const chip = document.createElement('button');
+      chip.type = 'button'; chip.className = 'source-chip';
+      chip.textContent = rt('webImageSource', { site: item.site, license: item.license });
+      chip.title = item.sourceUrl;
+      chip.addEventListener('click', () => {
+        if (window.desktop && window.desktop.openExternal) window.desktop.openExternal(item.sourceUrl);
+        else window.open(item.sourceUrl, '_blank', 'noopener');
+      });
+      row.appendChild(chip);
+      div.after(row);
+      return;
+    }
+    if (intent.type === 'style') {
+      /* Frame-by-frame style conversion: sample keyframes, restyle
+         each via img2img-style regeneration (same seed family for
+         consistency), reassemble with crossfade + original audio.
+         Honest limits: short clips first (max 8 keyframes / 15s),
+         motion between keyframes is approximate. */
+      if (!video) { finishText(rt('attachVideoFirst')); return; }
+      if (!navigator.onLine) { finishText(rt('videoGenFailed', { reason: rt('reasonNetwork') })); return; }
+      let srcBlob = video.blob || null;
+      if (!srcBlob && video.url) { const r = await fetch(video.url); srcBlob = await r.blob(); }
+      if (!srcBlob) { finishText(rt('attachVideoFirst')); return; }
+      const probe = await probeVideo(srcBlob);
+      const outDur = Math.min(probe.duration || 5, 15);
+      const frameCount = Math.max(2, Math.min(8, Math.round(outDur / 0.75)));
+      const stylePhrase = ImageGen.parseStyle(text) || text;
+      const seedBase = Math.floor(Math.random() * 1e9);
+      const styled = [];
+      for (let i = 0; i < frameCount; i += 1) {
+        bubble.textContent = rt('processingVideo') + ` ${i + 1}/${frameCount}`;
+        const at = (outDur * (i + 0.5)) / frameCount;
+        let description = '';
+        try {
+          const frame = await extractFrame(srcBlob, at, 512);
+          const queue = await buildVisionQueue(s);
+          if (queue.length) {
+            const img = await prepareVisionImage(frame);
+            const r = await askBrain(agent,
+              'Describe this video frame in English for regeneration: subject, pose, background, colors. Only the description.',
+              img, [], null, '', false, queue);
+            description = r.text.trim();
+          }
+        } catch (_) {}
+        const prompt = (description ? description + '. ' : '')
+          + 'Convert to style: ' + stylePhrase
+          + '. Same subject and composition, consistent character design across frames.';
+        const dataUrl = await generateImageOnce(prompt, s);
+        const im = new Image();
+        await new Promise((res, rej) => { im.onload = res; im.onerror = rej; im.src = dataUrl; });
+        styled.push(im);
+      }
+      bubble.textContent = rt('processingVideo');
+      const W = 854, H = Math.max(2, Math.round(854 * (probe.height || 360) / (probe.width || 640)));
+      const result = await recordCanvas({ width: W, height: H, durationSec: outDur,
+        draw: (ctx, _p, t) => {
+          const pos = Math.min(frameCount - 1.001, (t / outDur) * frameCount);
+          const i = Math.floor(pos), frac = pos - i;
+          drawCover(ctx, styled[i], W, H, 1 + 0.03 * frac, 0, 0);
+          if (frac > 0.7 && styled[i + 1]) {
+            ctx.globalAlpha = (frac - 0.7) / 0.3;
+            drawCover(ctx, styled[i + 1], W, H, 1, 0, 0);
+            ctx.globalAlpha = 1;
+          }
+        } });
+      const outProbe = await probeVideo(result.blob).catch(() => ({ duration: outDur }));
+      let verdict = null;
+      try {
+        const mid = await extractFrame(result.blob, outDur / 2, 512);
+        verdict = await verifyGeneratedImage(mid, text, agent, s);
+      } catch (_) {}
+      const note = rt('videoStyleNote', { frames: frameCount,
+        duration: Math.round(outProbe.duration || outDur) })
+        + ' ' + (verdict && verdict.match ? rt('videoVerified', { duration: Math.round(outProbe.duration || outDur) })
+          : rt('videoUnverified', { duration: Math.round(outProbe.duration || outDur) }));
+      finishVideo(note, result.blob, result.mime);
+      return;
+    }
+    if (intent.type === 'generate') {
+      if (!navigator.onLine) { finishText(rt('videoGenFailed', { reason: rt('reasonNetwork') })); return; }
+      const durationSec = Video.clampDuration(
+        intent.duration || s.videoDuration || 10, 10);
+      bubble.textContent = rt('makingVideo');
+      const prompt = await enhanceImagePrompt(text, agent);
+      let blob = null, animated = false;
+      try { blob = await generateVeo(prompt, durationSec, s); } catch (_) { blob = null; }
+      if (blob) {
+        const probe = await probeVideo(blob).catch(() => ({ duration: 0 }));
+        if (Math.abs(probe.duration - durationSec) > 0.4) {
+          const adjusted = await processClips([{ blob }],
+            { exactDuration: durationSec, maxEdge: 1280 });
+          blob = adjusted.blob;
+        }
+      } else {
+        animated = true;
+        let imageDataUrl;
+        try { imageDataUrl = await generateImageOnce(prompt, s); }
+        catch (err) {
+          finishText(rt('videoGenFailed', { reason: String(err.message || err).slice(0, 160) }));
+          return;
+        }
+        let made = await kenBurnsVideo(imageDataUrl, durationSec, ctx.webIndex || 0);
+        bubble.textContent = rt('verifyingVideo');
+        let verdict = null;
+        try {
+          const frame = await extractFrame(made.blob, durationSec / 2);
+          verdict = await verifyGeneratedImage(frame, text, agent, s);
+        } catch (_) {}
+        if (verdict && !verdict.match) {
+          try {
+            const retryImg = await generateImageOnce(verdict.correctedPrompt || prompt, s);
+            made = await kenBurnsVideo(retryImg, durationSec, 1);
+            const frame2 = await extractFrame(made.blob, durationSec / 2);
+            const v2 = await verifyGeneratedImage(frame2, text, agent, s).catch(() => null);
+            const probe2 = await probeVideo(made.blob).catch(() => ({ duration: durationSec }));
+            finishVideo(`${rt('videoAnimatedNote')} ${v2 && v2.match
+              ? rt('videoVerified', { duration: Math.round(probe2.duration * 10) / 10 })
+              : rt('videoMismatch', { issues: (v2 && v2.issues) || verdict.issues || '—' })}`,
+            made.blob, made.mime);
+            return;
+          } catch (_) {}
+        }
+        const probe = await probeVideo(made.blob).catch(() => ({ duration: durationSec }));
+        const actual = Math.round((probe.duration || durationSec) * 10) / 10;
+        finishVideo(`${rt('videoAnimatedNote')} ${verdict && verdict.match
+          ? rt('videoVerified', { duration: actual })
+          : rt('videoUnverified', { duration: actual })}`, made.blob, made.mime);
+        return;
+      }
+      const probe = await probeVideo(blob).catch(() => ({ duration: durationSec }));
+      const actual = Math.round((probe.duration || durationSec) * 10) / 10;
+      let verdict = null;
+      bubble.textContent = rt('verifyingVideo');
+      try {
+        const frame = await extractFrame(blob, Math.min(1, actual / 2));
+        verdict = await verifyGeneratedImage(frame, text, agent, s);
+      } catch (_) {}
+      finishVideo(verdict && verdict.match
+        ? rt('videoVerified', { duration: actual })
+        : verdict ? rt('videoMismatch', { issues: verdict.issues || '—' })
+          : rt('videoUnverified', { duration: actual }), blob, blob.type);
+      return;
+    }
+    if (!video) { finishText(rt('attachVideoFirst')); return; }
+    const probe = await probeVideo(video.blob);
+    const dur = probe.duration;
+    bubble.textContent = rt('processingVideo');
+    if (intent.type === 'describe' || intent.type === 'summarize') {
+      const queue = await buildVisionQueue(s);
+      let transcript = '';
+      try { transcript = (await transcribeVideo(video.blob, s)).text; } catch (_) {}
+      if (!queue.length && !transcript) {
+        appendMoondreamOffer(finishText(rt('visionNoModel'))); return;
+      }
+      let visual = '';
+      if (queue.length) {
+        const grid = await framesGrid(video.blob, dur);
+        const img = await prepareVisionImage(grid);
+        const tiny = await prepareVisionImage(grid, 256, 12000);
+        const ask = intent.type === 'summarize'
+          ? `These are 4 frames from one video in order. Summarize the video in ${Lang.nameFor(currentReplyLang)}.`
+          : `These are 4 frames from one video in order. Describe what happens in the video in ${Lang.nameFor(currentReplyLang)}.`;
+        const r = await askBrain(agent, ask, img, [], null, '', false, queue, null, tiny);
+        visual = r.text.trim();
+      }
+      const parts = [visual];
+      if (transcript) parts.push(transcript);
+      finishText(parts.filter(Boolean).join('\n\n') || rt('noSpeechInVideo'));
+      return;
+    }
+    if (intent.type === 'transcribe' || intent.type === 'captions') {
+      bubble.textContent = rt('transcribingVideo');
+      const { text: transcript, segments } = await transcribeVideo(video.blob, s);
+      if (!transcript.trim()) { finishText(rt('noSpeechInVideo')); return; }
+      if (intent.type === 'transcribe') { finishText(transcript); return; }
+      if (intent.srtOnly) {
+        bubble.remove();
+        const srtBlob = new Blob([Video.buildSrt(segments)], { type: 'text/plain' });
+        const div = addMessage(rt('srtReady'), 'assistant', null, null, null,
+          { type: 'file', blob: srtBlob, mime: 'text/plain', name: 'nemo-subtitles.srt' });
+        attachRegenerate(div);
+        return;
+      }
+      const made = await processClips([{ blob: video.blob }], { captions: segments });
+      finishVideo(rt('captionsDone'), made.blob, made.mime);
+      return;
+    }
+    if (intent.type === 'extractAudio') {
+      const mp3 = await extractMp3(video.blob);
+      bubble.remove();
+      const div = addMessage(rt('audioExtracted'), 'assistant', null, null, null,
+        { type: 'audio', blob: mp3, mime: 'audio/mpeg' });
+      attachRegenerate(div);
+      return;
+    }
+    if (intent.type === 'frames' || intent.type === 'thumbnail') {
+      bubble.remove();
+      const count = intent.type === 'thumbnail' ? 1 : 4;
+      let last = null;
+      for (let i = 0; i < count; i += 1) {
+        const at = count === 1 ? dur * 0.25 : dur * (0.1 + 0.27 * i);
+        const frame = await extractFrame(video.blob, at, 1280);
+        last = addMessage(i === 0
+          ? (count === 1 ? rt('thumbnailDone') : rt('framesDone', { count })) : '',
+        'assistant', frame);
+      }
+      if (last) attachRegenerate(last);
+      return;
+    }
+    if (intent.type === 'gif') {
+      const gifDur = Math.min(dur, 6);
+      const frames = [];
+      const gw = 320;
+      const gh = Math.max(2, Math.round(gw * probe.height / Math.max(1, probe.width)));
+      for (let i = 0; i < 24; i += 1) {
+        const frameUrl = await extractFrame(video.blob, gifDur * i / 24, gw);
+        const im = new Image();
+        await new Promise((r) => { im.onload = r; im.onerror = r; im.src = frameUrl; });
+        const c = document.createElement('canvas'); c.width = gw; c.height = gh;
+        const x = c.getContext('2d');
+        x.drawImage(im, 0, 0, gw, gh);
+        frames.push(x.getImageData(0, 0, gw, gh).data);
+      }
+      const gif = Video.encodeGif(frames, gw, gh, Math.round(gifDur * 100 / 24));
+      bubble.remove();
+      const div = addMessage(rt('gifDone'), 'assistant', null, null, null,
+        { type: 'image-blob', blob: new Blob([gif], { type: 'image/gif' }), mime: 'image/gif' });
+      attachRegenerate(div);
+      return;
+    }
+    if (intent.type === 'merge') {
+      if (videos.length < 2) { finishText(rt('attachVideoFirst')); return; }
+      const made = await processClips(videos.map((v) => ({ blob: v.blob })), {});
+      finishVideo(rt('mergeDone', { count: videos.length,
+        duration: Math.round(made.duration * 10) / 10 }), made.blob, made.mime);
+      return;
+    }
+    if (intent.type === 'replaceAudio') {
+      if (!ctx.audio) { finishText(rt('replaceAudioNeed')); return; }
+      const made = await processClips([{ blob: video.blob }],
+        { replaceAudioBlob: ctx.audio.blob });
+      finishVideo(rt('videoReady', { duration: Math.round(made.duration * 10) / 10 }),
+        made.blob, made.mime);
+      return;
+    }
+    const opts = {};
+    let note = null;
+    if (intent.type === 'trim') {
+      const tr = intent.trim || { start: 0, end: Math.min(dur, 10) };
+      const made = await processClips([{ blob: video.blob, start: tr.start, end: tr.end }], opts);
+      finishVideo(rt('trimDone', { duration: Math.round(made.duration * 10) / 10 }),
+        made.blob, made.mime);
+      return;
+    }
+    if (intent.type === 'speed') {
+      const made = await processClips([{ blob: video.blob, speed: intent.speed }], opts);
+      finishVideo(rt('speedDone', { speed: intent.speed,
+        duration: Math.round(made.duration * 10) / 10 }), made.blob, made.mime);
+      return;
+    }
+    if (intent.type === 'mute') opts.mute = true;
+    if (intent.type === 'overlay') opts.overlayText = intent.text;
+    if (intent.type === 'resize') {
+      const [rw, rh] = intent.ratio.split(':').map(Number);
+      const base = 720;
+      opts.width = rw >= rh ? Math.round(base * rw / rh / 2) * 2 : Math.round(base * rw / rh / 2) * 2;
+      opts.height = rw >= rh ? base : Math.round(base * rh / rw / 2) * 2;
+      if (opts.width > 1280) { opts.height = Math.round(opts.height * 1280 / opts.width); opts.width = 1280; }
+      if (opts.height > 1280) { opts.width = Math.round(opts.width * 1280 / opts.height); opts.height = 1280; }
+    }
+    if (intent.type === 'convert') opts.format = intent.format;
+    if (intent.type === 'compress') { opts.maxEdge = 854; opts.bitrate = 800000; }
+    const made = await processClips([{ blob: video.blob }], opts);
+    const actual = Math.round(made.duration * 10) / 10;
+    if (intent.type === 'mute') note = rt('muteDone');
+    else if (intent.type === 'overlay') note = rt('overlayVideoDone');
+    else if (intent.type === 'resize') note = rt('resizeDone', { ratio: intent.ratio, duration: actual });
+    else if (intent.type === 'convert') {
+      note = rt('convertDone', {
+        format: (made.mime.includes('mp4') ? 'MP4' : 'WEBM'), duration: actual });
+    } else if (intent.type === 'compress') {
+      note = rt('compressVideoDone', {
+        before: Math.round(video.blob.size / 1024),
+        after: Math.round(made.blob.size / 1024) });
+    } else note = rt('videoReady', { duration: actual });
+    finishVideo(note, made.blob, made.mime);
+  } catch (err) {
+    finishText(rt('videoToolFailed', {
+      reason: String((err && err.message) || err).slice(0, 160) }));
+  }
+}
+
+
+async function handleSend(userText, regenCtx = null) {
+  const text = (regenCtx ? regenCtx.text : userText).trim();
+  if ((!text && !attachedImage && !attachedVideo && !regenCtx) || sending) return;
+  /* Never send a provisional live draft mid-recording. */
+  if (['requesting', 'recording', 'paused', 'stopping', 'transcribing'].includes(micState)) {
+    renderMessage(rt('stopRecordingFirst'), 'system');
+    return;
+  }
+  const replyLang = resolveReplyLang(text, regenCtx);
+  const image = regenCtx ? regenCtx.image : attachedImage;
+  const images = regenCtx ? (regenCtx.images || []) : attachedImages.slice();
+  const videos = regenCtx ? (regenCtx.videos || []) : attachedVideos.slice();
+  const audio = regenCtx ? (regenCtx.audio || null) : attachedAudio;
+  if (!regenCtx) clearImage();
+  lastSendCtx = { text, image, images, videos, audio, replyLang,
+    webIndex: regenCtx ? (regenCtx.webIndex || 0) : 0,
+    previousReply: regenCtx ? (regenCtx.previousReply || '') : '',
+    regenCount: regenCtx ? (regenCtx.regenCount || 0) : 0 };
+  let priorHistory = Chats.historyFor(activeChat, 10);
+  if (regenCtx && priorHistory.length
+      && priorHistory[priorHistory.length - 1].role === 'user'
+      && priorHistory[priorHistory.length - 1].content.startsWith(text)) {
+    priorHistory = priorHistory.slice(0, -1); // user turn re-appended by askBrain
+  }
+
+  if (!regenCtx) addMessage(text, 'user', image, null, (Lang.detect(text) || {}).lang || replyLang,
+    videos[0] ? { type: 'video', blob: videos[0].blob, mime: videos[0].blob.type } : null);
   inputEl.value = '';
   autoGrow();
   sending = true;
@@ -397,9 +1883,9 @@ async function handleSend(userText) {
 
   const agent = routeAgent(text);
   if (spawnAgentChip(agent)) {
-    addMessage(`المدير أنشأ ${agent.name}`, 'system');
+    addMessage(rt('managerCreated', { agent: agentName(agent, replyLang) }), 'system', null, null, replyLang);
   }
-  const bubble = renderMessage('بيفكر', 'assistant');
+  const bubble = renderMessage(rt('thinking'), 'assistant', null, null, replyLang);
   bubble.classList.add('typing');
   const onToken = (soFar) => {
     bubble.classList.remove('typing');
@@ -411,15 +1897,27 @@ async function handleSend(userText) {
   let sources = [];
   let meta = null;
   let garbleNote = false; // v0.4.7: reply stayed garbled after retry
+  let pendingProviderDetail = null;
   try {
     let reply;
+    const vidIntent = Video.detectVideoIntent(text, { hasVideo: !!(videos.length || (lastVideoInChat && lastMediaKind === 'video')) });
+    if (vidIntent) {
+      await handleVideoTool(vidIntent, text, bubble, agent,
+        { videos: videos.length ? videos : (lastVideoInChat && lastMediaKind === 'video' ? [lastVideoInChat] : []), audio, webIndex: regenCtx ? (regenCtx.webIndex || 0) : 0 });
+      return;
+    }
+    const imgIntent = ImageGen.detectImageIntent(text, { hasImage: !!(image || lastImageInChat) });
+    if (imgIntent && !(imgIntent.type === 'generate' && image)) {
+      await handleImageTool(imgIntent, text, image || lastImageInChat, bubble, agent, images, regenCtx ? (regenCtx.webIndex || 0) : 0);
+      return;
+    }
     /* Explicit memory / prompt commands — handled locally, no brain. */
     const remember = Library.parseRememberCommand(text);
     const savePrompt = remember ? null : Library.parseSavePromptCommand(text);
     if (remember) {
       Library.addMemory(memories, remember);
       persistLibrary();
-      reply = `حفظتها في ذاكرتك الشخصية على جهازك: «${remember}». هافتكرها في محادثاتنا الجاية، وتقدر تمسحها من الإعدادات.`;
+      reply = rt('rememberSaved', { text: remember });
       await revealText(bubble, reply);
       finalizeAssistant(bubble, reply);
       return;
@@ -431,9 +1929,9 @@ async function handleSend(userText) {
       if (promptText) {
         const rec = Library.addPrompt(promptLibrary, promptText);
         persistLibrary();
-        reply = `حفظت البرومبت في مكتبتك بعنوان: «${rec.title}». هتلاقيه في الإعدادات، ودوس عليه عشان تستخدمه تاني.`;
+        reply = rt('promptSaved', { title: rec.title });
       } else {
-        reply = 'اكتب البرومبت بعد الأمر كده: «احفظ البرومبت ده: نص البرومبت».';
+        reply = rt('promptSaveHow');
       }
       await revealText(bubble, reply);
       finalizeAssistant(bubble, reply);
@@ -444,7 +1942,8 @@ async function handleSend(userText) {
        so a weak local model can never garble Nemo's own intro or
        rename him «نيو» (v0.4.7, Ahmed's screenshot). No source
        chips: meta stays null. */
-    const identity = !image ? Identity.identityReply(text) : null;
+    const identityRaw = !image ? Identity.identityReply(text) : null;
+    const identity = identityRaw && identityRaw.lang === replyLang ? identityRaw : null;
     if (identity) {
       await revealText(bubble, identity.text);
       finalizeAssistant(bubble, identity.text);
@@ -456,14 +1955,14 @@ async function handleSend(userText) {
       if (!navigator.onLine) {
         meta = { sources: [], confidence: 'unverified' };
       } else {
-        bubble.textContent = 'بيبحث في المصادر';
+        bubble.textContent = rt('searchingSources');
         try {
           sources = (window.desktop && window.desktop.searchSources)
             ? await window.desktop.searchSources(text)
             : await Search.searchSources(text, { fetchFn: (u, o) => fetch(u, o), timeoutMs: 7000 });
         } catch (_) { sources = []; }
         meta = { sources, confidence: Search.confidenceFor(sources).level };
-        bubble.textContent = 'بيفكر';
+        bubble.textContent = rt('thinking');
       }
     }
     if (agent.id === 'device' && !image) {
@@ -471,16 +1970,41 @@ async function handleSend(userText) {
     } else {
       const s = loadSettings();
       const queue = selectBrains(s.brains, s.mode, navigator.onLine);
-      if (!queue.length) {
-        reply = image && s.brains.some((b) => b.kind !== 'local')
-          ? 'الصورة محتاجة عقل سحابي Vision وانت حاليًا Offline أو في وضع محلي فقط. وصّل الإنترنت أو غيّر الوضع لتلقائي/سحابي.'
-          : (s.brains.length && !navigator.onLine
-              ? 'انت Offline ومفيش عقل محلي مضبوط. ضيف عقل Ollama محلي من الإعدادات عشان أشتغل من غير إنترنت، أو وصّل الإنترنت.'
-              : demoReply(text));
-      } else if (image && !queue.some((b) => b.kind !== 'local')) {
-        reply = 'الصورة محتاجة عقل سحابي Vision؛ العقل المحلي الحالي نصي بس. ضيف عقل سحابي من الإعدادات أو ابعت سؤال نصي.';
+      const visionQueue = image ? await buildVisionQueue(s) : null;
+      if (image && !visionQueue.length) {
+        /* No vision brain anywhere: say so + how to get one
+           (free Groq key or ollama pull moondream). Never send the
+           image to a text model and never pretend to see it. */
+        reply = rt('visionNoModel');
+      } else if (!queue.length && !image) {
+        reply = (s.brains.length && !navigator.onLine)
+          ? rt('offlineNoLocal')
+          : demoReply();
       } else {
-        let result = await askBrain(agent, text, image, priorHistory, onToken, window.NemoSearch.buildSourceContext(sources));
+        const visionImage = image ? await prepareVisionImage(image) : null;
+        const tinyImage = image ? await prepareVisionImage(image, 256, 12000) : null;
+        if (image && !visionImage) reply = rt('visionBadImage');
+        let result = null;
+        try {
+          if (!reply) result = await askBrain(agent, text, visionImage, priorHistory, onToken,
+            window.NemoSearch.buildSourceContext(sources), false,
+            image ? visionQueue : null, replyLang, tinyImage,
+            regenCtx ? { previousReply: regenCtx.previousReply || '', strong: false } : null);
+        } catch (err) {
+          if (!image) throw err;
+          const failed = (err.attempts || []).find((a) => !a.ok);
+          reply = rt('visionFailed', {
+            name: failed ? failed.name : 'Vision',
+            reason: attemptReasonText(failed),
+          });
+          /* v0.4.10: surface the provider's actual (sanitized)
+             error so a failure is diagnosable, never generic. */
+          const detail = [...(err.attempts || [])].reverse()
+            .find((a) => !a.ok && a.detail);
+          if (detail) pendingProviderDetail = detail.detail;
+          result = null;
+        }
+        if (result) {
         /* Anti-garble guard (v0.4.7): if the reply looks garbled
            (wrong self-name, broken Latin fragments in Arabic,
            repetition loops), retry ONCE with a corrective prompt
@@ -492,9 +2016,11 @@ async function handleSend(userText) {
           reply: result.text,
           agentId: agent.id,
           retryFn: async () => {
-            bubble.textContent = 'بيفكر';
-            retryResult = await askBrain(agent, text, image, priorHistory, onToken,
-              window.NemoSearch.buildSourceContext(sources), true);
+            bubble.textContent = rt('thinking');
+            retryResult = await askBrain(agent, text, visionImage, priorHistory, onToken,
+              window.NemoSearch.buildSourceContext(sources), true,
+              image ? visionQueue : null, replyLang, tinyImage,
+              regenCtx ? { previousReply: regenCtx.previousReply || '', strong: true } : null);
             return retryResult.text;
           },
         });
@@ -503,29 +2029,61 @@ async function handleSend(userText) {
            (both garbled / retry empty), result stays the original. */
         if (guarded.kept === 'retry' && retryResult) result = retryResult;
         reply = guarded.text;
-        garbleNote = guarded.garbled;
-        if (result.fallbackUsed) {
-          const kindLabel = result.brain.kind === 'local' ? 'محلي (Offline)' : 'سحابي';
-          addMessage(`رد عليك عقل ${kindLabel}: ${result.brain.name}`, 'system', null, bubble);
-          if (image && result.brain.kind === 'local') {
-            addMessage('ملحوظة: الصورة ما اتبعتتش للعقل المحلي لأنه نصي؛ فهم الصور محتاج عقل سحابي Vision.', 'system', null, bubble);
+        /* ↻ variation guard (v0.6.1, Ahmed): near-identical to the
+           previous reply, or drifted to another language -> retry
+           ONCE stronger (hotter + explicit variation + pinned lang),
+           keep whichever is different and in the right language. */
+        if (regenCtx && regenCtx.previousReply && !image) {
+          const det = Lang.detect(reply);
+          const langDrift = det && det.confidence === 'high' && det.lang !== replyLang
+            && agent.id !== 'code';
+          if (langDrift || Regen.isNearIdentical(reply, regenCtx.previousReply)) {
+            try {
+              bubble.textContent = rt('thinking');
+              const again = await askBrain(agent, text, visionImage, priorHistory, onToken,
+                window.NemoSearch.buildSourceContext(sources), false,
+                image ? visionQueue : null, replyLang, tinyImage,
+                { previousReply: regenCtx.previousReply, strong: true });
+              const det2 = Lang.detect(again.text);
+              const drift2 = det2 && det2.confidence === 'high' && det2.lang !== replyLang;
+              if (again.text && !drift2
+                  && (!Regen.isNearIdentical(again.text, regenCtx.previousReply) || langDrift)) {
+                result = again; reply = again.text; garbleNote = false;
+              }
+            } catch (_) { /* keep first regen result */ }
           }
+        }
+        garbleNote = guarded.garbled;
+        if (result.fallbackUsed && !(result.attempts || []).every((a) => a.name === result.brain.name)) {
+          const kindLabel = result.brain.kind === 'local' ? rt('brainKindLocalNote') : rt('brainKindCloudNote');
+          addMessage(rt('fallbackBrain', { kind: kindLabel, name: result.brain.name }), 'system', null, bubble);
+          /* Why the earlier brain failed — rate limit/key/network —
+             in the app language, never a silent switch (v0.4.9). */
+          const failed = (result.attempts || []).find((a) => !a.ok);
+          if (failed) {
+            addMessage(rt('fallbackReason', {
+              name: failed.name, reason: attemptReasonText(failed),
+            }), 'system', null, bubble);
+          }
+        }
         }
       }
     }
     if (bubble.textContent !== reply) await revealText(bubble, reply);
     finalizeAssistant(bubble, reply, meta);
+    if (pendingProviderDetail) appendProviderDetail(bubble, pendingProviderDetail);
+    if (reply && reply.includes('ollama pull moondream')) appendMoondreamOffer(bubble);
     if (garbleNote) {
-      addMessage('ملحوظة صريحة: العقل اللي رد لخبط شوية في الصياغة وحاولت أصلحها مرة. لو الرد مش واضح، ابعت سؤالك تاني أو جرّب عقل أكبر/سحابي من الإعدادات.', 'system');
+      addMessage(rt('garbleNote'), 'system');
     }
   } catch (err) {
     if (err.streamInterrupted && err.partialText) {
       // Brain died mid-reply: keep what was shown, never mix in another brain.
       finalizeAssistant(bubble, err.partialText, meta);
-      addMessage('الرد اتقطع في النص بسبب مشكلة في الاتصال بالعقل. اللي وصلك فوق ده الجزء اللي اكتمل؛ ابعت سؤالك تاني عشان أكمل.', 'system');
+      addMessage(rt('streamInterrupted'), 'system');
     } else {
       bubble.remove();
-      addMessage(`كل العقول المضبوطة فشلت:\n${err.message}\nاتأكد من المفاتيح وأسماء النماذج في الإعدادات، ولو بتستخدم Ollama اتأكد إنه شغال.`, 'assistant');
+      addMessage(rt('allBrainsFailed', { error: brainErrorText(err) }), 'assistant');
     }
   } finally {
     sending = false;
@@ -550,15 +2108,54 @@ $('composer').addEventListener('submit', (e) => {
   e.preventDefault();
   handleSend(inputEl.value);
 });
-/* Image upload */
+/* Image upload (v0.4.8): picker, drag-and-drop onto the panel, or
+   paste from clipboard — one image at a time (single-image scope),
+   validated for type/size with a clear Arabic message. The preview
+   and every chat image carry a download button. */
 function clearImage() {
-  attachedImage = null;
+  attachedImage = null; attachedImages = [];
+  attachedVideo = null; attachedVideos = []; attachedAudio = null;
   $('imagePreview').classList.add('hidden');
+  const pv = $('previewVideo');
+  if (pv) { pv.pause(); pv.removeAttribute('src'); pv.classList.add('hidden'); }
+  $('previewImg').classList.remove('hidden');
   $('imageInput').value = '';
 }
-$('imageInput').addEventListener('change', (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
+function attachMediaFiles(files) {
+  const list = Array.from(files || []);
+  const vids = list.filter((f) => Video.validateVideoFile(f).ok);
+  const aud = list.find((f) => Video.isAudioMime(f.type));
+  const imgs = list.filter((f) => Images.validateImageFile(f).ok);
+  if (aud) attachedAudio = { blob: aud, name: aud.name };
+  if (vids.length) {
+    attachedVideos = vids.slice(0, 9).map((f) => ({ blob: f, name: f.name }));
+    attachedVideo = attachedVideos[0];
+    const pv = $('previewVideo');
+    pv.src = URL.createObjectURL(attachedVideo.blob);
+    pv.classList.remove('hidden');
+    $('previewImg').classList.add('hidden');
+    $('imagePreview').classList.remove('hidden');
+    inputEl.focus();
+    return;
+  }
+  if (list.length && !imgs.length && !aud) {
+    const bad = list[0];
+    renderMessage(Video.isVideoMime(bad.type) || /\.(mp4|webm|mov|mkv)$/i.test(bad.name || '')
+      ? t('videoErrorTooLarge') : t('videoErrorNotVideo'), 'system');
+    return;
+  }
+  if (imgs.length) attachFirstImage(imgs);
+  else if (aud) { $('imagePreview').classList.remove('hidden'); inputEl.focus(); }
+}
+function imageErrorText(verdict) {
+  if (verdict.code === 'not-image') return t('imageErrorNotImage');
+  if (verdict.code === 'too-large') return t('imageErrorTooLarge', { size: verdict.sizeMB || '10+' });
+  if (verdict.code === 'empty') return t('imageErrorEmpty');
+  return t('imageErrorNoFile');
+}
+function attachImageFile(file) {
+  const verdict = Images.validateImageFile(file);
+  if (!verdict.ok) { renderMessage(imageErrorText(verdict), 'system'); return false; }
   const reader = new FileReader();
   reader.onload = () => {
     attachedImage = reader.result;
@@ -566,11 +2163,65 @@ $('imageInput').addEventListener('change', (e) => {
     $('imagePreview').classList.remove('hidden');
     inputEl.focus();
   };
+  reader.onerror = () => renderMessage(t('imageReadFailed'), 'system');
   reader.readAsDataURL(file);
+  return true;
+}
+function attachFirstImage(files) {
+  const list = Array.from(files || []).filter((f) => Images.validateImageFile(f).ok);
+  if (!list.length) { if (files && files.length) attachImageFile(files[0]); return; }
+  attachedImages = [];
+  list.slice(0, 9).forEach((file) => {
+    const reader = new FileReader();
+    reader.onload = () => { attachedImages.push(reader.result); };
+    reader.readAsDataURL(file);
+  });
+  attachImageFile(list[0]);
+}
+$('imageInput').addEventListener('change', (e) => {
+  attachMediaFiles(e.target.files);
+  e.target.value = ''; // same file can be picked again after removal
 });
 $('removeImage').addEventListener('click', clearImage);
+$('downloadPreviewImage').addEventListener('click', () => {
+  if (attachedVideo) downloadBlob(attachedVideo.blob, attachedVideo.blob.type, 'nemo-video');
+  else if (attachedImage) downloadImage(attachedImage);
+});
+/* Drag-and-drop anywhere on the panel. */
+document.addEventListener('dragover', (e) => {
+  if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
+    e.preventDefault();
+    document.body.classList.add('drag-over');
+  }
+});
+document.addEventListener('dragleave', (e) => {
+  if (!e.relatedTarget) document.body.classList.remove('drag-over');
+});
+document.addEventListener('drop', (e) => {
+  document.body.classList.remove('drag-over');
+  if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+    e.preventDefault();
+    attachMediaFiles(e.dataTransfer.files);
+  }
+});
+/* Paste an image from the clipboard (screenshot etc.). Text paste
+   is untouched — only image items are intercepted. */
+document.addEventListener('paste', (e) => {
+  /* Keyboard paste must work in EVERY text field (Ahmed): never
+     intercept paste inside Settings/other inputs — only the
+     composer (or non-editable areas) attach pasted media. */
+  const tgt = e.target;
+  const inEditable = tgt && tgt.closest && tgt.closest(window.NemoClipboard.EDITABLE_SELECTOR);
+  if (inEditable && inEditable !== inputEl) return;
+  const items = Array.from((e.clipboardData && e.clipboardData.items) || []);
+  const mediaItem = items.find((item) => item.kind === 'file'
+    && (Images.isImageMime(item.type) || Video.isVideoMime(item.type)));
+  if (!mediaItem) return;
+  e.preventDefault();
+  attachMediaFiles([mediaItem.getAsFile()]);
+});
 
-/* Microphone (v0.4.5): MediaRecorder + multilingual Whisper.
+/* Microphone (v0.4.8): MediaRecorder + multilingual Whisper.
    Root cause of the old bug: webkitSpeechRecognition in Electron has
    no Google speech service behind it, so it errored and ended
    instantly ("starts then stops"), and its single navigator.language
@@ -580,9 +2231,15 @@ $('removeImage').addEventListener('click', clearImage);
    engine, zero keys, offline after one-time model download) or via
    a saved Groq/OpenAI key (cloud engine), then APPEND the text to
    the composer for review — never auto-send.
-   States: idle -> requesting -> recording -> stopping ->
+   States: idle -> requesting -> recording <-> paused -> stopping ->
    transcribing -> idle. 'stopping' makes double-stop a no-op.
-   Esc cancels a recording; 60s max; mic tracks always stopped. */
+   Esc / X cancels (composer restored); pause freezes timer+partials;
+   60s of recorded audio max; mic tracks always stopped.
+   Live draft (v0.4.8): while recording, the audio-so-far is
+   transcribed every few seconds with the FAST small model locally
+   (never cloud — no API spam) and shown in the composer as a
+   provisional italic draft; the final pass (selected quality/
+   engine) replaces it. First detected language locks. */
 const micBtn = $('micBtn');
 const Voice = window.NemoVoice;
 const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -599,6 +2256,20 @@ let micAnalyser = null;
 let micPeakLevel = null;
 let micCancelled = false;
 let micEngineInUse = null;
+/* v0.4.8 live draft + pause state. micBaseText is the composer text
+   from before recording: partials render after it, cancel restores
+   it exactly, the final transcript appends to it. */
+let micBaseText = '';
+let micPartialText = '';
+let micPaused = false;
+const micTimerClock = Voice.createRecordingTimer();
+const micPartials = Voice.createPartialScheduler();
+let micPartialPromise = null;
+let micPartialGeneration = 0;
+let micPcmChunks = [];
+let micPcmRate = 0;
+let micPcmNode = null;
+let micPartialNote = '';
 let webSpeechRec = null;
 let webSpeechBaseText = '';
 let webSpeechCancelled = false;
@@ -608,24 +2279,54 @@ const micSession = Voice.createMicSessionGuard();
 
 function setMicStatus(text, { transcribing = false, timer = '' } = {}) {
   const bar = $('micStatus');
-  if (!text) { bar.classList.add('hidden'); return; }
+  if (!text) { bar.classList.add('hidden'); syncMicControls(); return; }
   bar.classList.remove('hidden');
   bar.classList.toggle('transcribing', transcribing);
+  bar.classList.toggle('paused', micState === 'paused');
   $('micStatusText').textContent = text;
   $('micTimer').textContent = timer;
+  syncMicControls();
+}
+/* Pause/resume + X-cancel live in the status bar, visible only
+   while a take can still be paused/cancelled. Web Speech fallback
+   has no pause — X (cancel) only. */
+function syncMicControls() {
+  const pauseBtn = $('micPauseBtn');
+  const cancelBtn = $('micCancelBtn');
+  if (!pauseBtn || !cancelBtn) return;
+  const active = micState === 'recording' || micState === 'paused';
+  pauseBtn.classList.toggle('hidden', !active || Boolean(webSpeechRec));
+  cancelBtn.classList.toggle('hidden',
+    !(active || micState === 'requesting' || micState === 'stopping'));
+  const paused = micState === 'paused';
+  pauseBtn.title = paused ? t('micResumeTitle') : t('micPauseTitle');
+  pauseBtn.setAttribute('aria-label', paused ? t('micResumeTitle') : t('micPauseLabel'));
+  pauseBtn.innerHTML = paused
+    ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>'
+    : '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>';
 }
 function syncMicButton() {
-  micBtn.classList.toggle('listening', micState === 'recording' || micState === 'stopping');
+  const active = micState === 'recording' || micState === 'paused' || micState === 'stopping';
+  micBtn.classList.toggle('listening', active);
   micBtn.classList.toggle('transcribing', micState === 'transcribing');
   micBtn.classList.toggle('requesting', micState === 'requesting');
-  micBtn.setAttribute('aria-pressed', String(micState === 'recording' || micState === 'stopping'));
-  micBtn.title = micState === 'recording' ? 'اضغط للإيقاف وتحويل الكلام لنص' : 'اتكلم بالمايك';
+  micBtn.setAttribute('aria-pressed', String(active));
+  micBtn.title = active ? t('micStopTitle') : t('micSpeak');
+  syncMicControls();
+}
+/* Mic-language display name in the app language: auto + Arabic are
+   translated; other languages keep their native/English names. */
+function micLanguageLabel(code) {
+  if (!code || code === 'auto') return t('micLanguageAuto');
+  if (code === 'ar') return t('micLanguageArabic');
+  return Voice.languageLabel(code);
 }
 function formatMicTimer(ms) {
   const s = Math.floor(ms / 1000);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 function appendTranscript(text) {
+  inputEl.classList.remove('partial-draft');
   const clean = String(text || '').trim();
   if (!clean) return;
   const existing = inputEl.value;
@@ -634,23 +2335,38 @@ function appendTranscript(text) {
   inputEl.focus();
   inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
 }
+/* Voice/assess errors carry stable codes; translate by code so the
+   message follows the app language (module Arabic is the fallback). */
+const VOICE_ERROR_KEYS = {
+  'no-provider': 'voiceErrorNoProvider', 'invalid-key': 'voiceErrorInvalidKey',
+  'rate-limit': 'voiceErrorRateLimit', network: 'voiceErrorNetwork',
+  offline: 'voiceErrorOffline', 'model-download': 'voiceErrorModelDownload',
+  'local-unavailable': 'voiceErrorLocalUnavailable', 'local-failed': 'voiceErrorLocalFailed',
+  decode: 'voiceErrorDecode', empty: 'voiceErrorEmpty', server: 'voiceErrorServer',
+  'bad-request': 'voiceErrorBadRequest', unknown: 'voiceErrorUnknown',
+};
 function micErrorMessage(err) {
   const name = err && err.name;
   if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
-    return 'المايك مرفوض. اسمح لـNemo بالمايك، ولو على Windows اتأكد من Settings > Privacy & security > Microphone إن الوصول للمايك مفعّل للتطبيقات، وبعدين حاول تاني.';
+    return t('micErrorPermission');
   }
   if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError') {
-    return 'مش لاقي مايك على الجهاز. وصّل مايك أو اتأكد إنه مختار كجهاز إدخال افتراضي في إعدادات الصوت وحاول تاني.';
+    return t('micErrorNotFound');
   }
   if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') {
-    return 'المايك مشغول أو مش قادر أوصله — غالبًا برنامج تاني مستخدمه. اقفل أي برنامج بيستخدم المايك وحاول تاني.';
+    return t('micErrorBusy');
   }
-  if (err && err.code && Voice.ERROR_MESSAGES[err.code]) return err.message;
-  return 'حصلت مشكلة في المايك. حاول تاني.';
+  if (err && err.code && VOICE_ERROR_KEYS[err.code]) return t(VOICE_ERROR_KEYS[err.code]);
+  return t('micErrorGeneric');
 }
 function stopMicTracks() {
   if (micStream) micStream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
   micStream = null;
+  if (micPcmNode) {
+    micPcmNode.onaudioprocess = null;
+    try { micPcmNode.disconnect(); } catch (_) {}
+    micPcmNode = null;
+  }
   if (micAudioCtx) { micAudioCtx.close().catch(() => {}); micAudioCtx = null; }
   micAnalyser = null;
 }
@@ -659,6 +2375,14 @@ function resetMic() {
   micRecorder = null;
   micChunks = [];
   micEngineInUse = null;
+  micPaused = false;
+  micPartialText = '';
+  micPartialNote = '';
+  micPcmChunks = [];
+  micPartialGeneration += 1; // any in-flight partial becomes stale
+  micPartials.reset();
+  micTimerClock.reset();
+  inputEl.classList.remove('partial-draft');
   if (micTimerId) clearInterval(micTimerId);
   if (micMaxTimerId) clearTimeout(micMaxTimerId);
   micTimerId = null;
@@ -712,6 +2436,93 @@ async function decodeTo16kMono(blob) {
   return new Float32Array(rendered.getChannelData(0));
 }
 
+
+/* ---- Live partial draft (v0.4.8) ----
+   PCM is tapped from the mic stream (ScriptProcessor; paused audio
+   is excluded, matching MediaRecorder pause) and downsampled to
+   16kHz. Every timer tick the scheduler decides whether a new
+   partial may start: single in-flight, enough new audio, not
+   paused. Partials ALWAYS run locally with the fast small model —
+   even when the final engine is cloud — so no cloud API is spammed
+   every few seconds. If the small model was never downloaded,
+   partials report unavailable once (honest status note) and the
+   final pass keeps its existing download flow. Partial failures
+   are silent: recording continues, the draft just stays as-is. */
+function micPcmAudioMs() {
+  if (!micPcmRate) return 0;
+  let total = 0;
+  for (const chunk of micPcmChunks) total += chunk.length;
+  return (total / micPcmRate) * 1000;
+}
+function micPcmSamples16k() {
+  let total = 0;
+  for (const chunk of micPcmChunks) total += chunk.length;
+  const merged = new Float32Array(total);
+  let offset = 0;
+  for (const chunk of micPcmChunks) { merged.set(chunk, offset); offset += chunk.length; }
+  return Voice.downsampleTo16k(merged, micPcmRate || 16000);
+}
+function showPartialDraft(text) {
+  micPartialText = String(text || '').trim();
+  inputEl.value = Voice.composePartialText(micBaseText, micPartialText);
+  inputEl.classList.toggle('partial-draft', Boolean(micPartialText));
+  autoGrow();
+}
+function restoreComposerAfterCancel() {
+  inputEl.value = micBaseText;
+  inputEl.classList.remove('partial-draft');
+  autoGrow();
+}
+async function runPartialTranscription(generation) {
+  const settings = loadSettings();
+  const language = micPartials.languageFor(settings.micLanguage);
+  const samples = micPcmSamples16k();
+  const result = await window.desktop.transcribeLocal({
+    samples, language, online: navigator.onLine,
+    /* Draft model choice is main's job (fast, else already-downloaded
+       selected model, else background download) — pass the user's
+       quality so main can fall back to a cached turbo. */
+    quality: settings.micQuality, partial: true,
+    preferredLanguage: appLang,
+  });
+  if (generation !== micPartialGeneration) return; // cancelled/stopped meanwhile
+  if (!result || !result.ok) {
+    /* Never silent (v0.4.9): the recording bar says what is
+       happening in short words that fit — downloading the live
+       model, or live writing paused while recording continues. */
+    micPartials.fail();
+    micPartialNote = result && result.code === 'partial-downloading'
+      ? t('partialDownloading')
+      : (result && result.code === 'empty' ? '' : t('partialFailed'));
+    return;
+  }
+  micPartialNote = '';
+  micPartials.end(result.detectedLanguage || null);
+  if ((micState === 'recording' || micState === 'paused') && result.text) {
+    showPartialDraft(result.text);
+  }
+}
+function maybeStartPartial() {
+  if (micState !== 'recording' || micPaused) return;
+  /* Pure silence so far: Whisper hallucinates on silence — wait
+     for real speech (peak unknown still allows the draft). */
+  if (micPeakLevel !== null && micPeakLevel < Voice.SILENCE_PEAK) return;
+  if (!window.desktop || !window.desktop.transcribeLocal) return;
+  /* A partial from a cancelled take may still be in flight after an
+     immediate restart: never run two local pipelines concurrently —
+     wait for the stale one to settle (its result is discarded by the
+     generation check) before scheduling this take's first draft. */
+  if (micPartialPromise) return;
+  const audioMs = micPcmAudioMs();
+  if (!micPartials.shouldRun({ audioMs, paused: micPaused })) return;
+  if (!micPartials.begin(audioMs)) return;
+  const generation = micPartialGeneration;
+  const promise = runPartialTranscription(generation)
+    .catch(() => { if (generation === micPartialGeneration) micPartials.fail(); })
+    .finally(() => { if (micPartialPromise === promise) micPartialPromise = null; });
+  micPartialPromise = promise;
+}
+
 async function transcribeRecording(blob, mimeType, language) {
   if (micEngineInUse === 'local') {
     if (!window.desktop || !window.desktop.transcribeLocal) {
@@ -726,11 +2537,12 @@ async function transcribeRecording(blob, mimeType, language) {
     const result = await window.desktop.transcribeLocal({
       samples, language, online: navigator.onLine,
       quality: loadSettings().micQuality,
+      preferredLanguage: appLang,
     });
     if (!result || !result.ok) {
-      const err = Voice.voiceError((result && result.code) || 'local-failed');
-      if (result && result.message) err.message = result.message;
-      throw err;
+      /* Code only: micErrorMessage translates it into the app
+         language; the main-process message is never shown raw. */
+      throw Voice.voiceError((result && result.code) || 'local-failed');
     }
     return {
       text: result.text,
@@ -748,51 +2560,92 @@ async function transcribeRecording(blob, mimeType, language) {
 async function finishRecording() {
   if (micState !== 'stopping' && micState !== 'recording') return; // once only
   micState = 'transcribing';
-  const durationMs = Date.now() - micStartedAt;
+  micPaused = false;
+  const durationMs = micTimerClock.elapsed(Date.now());
   const mimeType = (micRecorder && micRecorder.mimeType) || 'audio/webm';
   const blob = new Blob(micChunks, { type: mimeType });
-  const language = loadSettings().micLanguage;
+  /* Locked detected language (from the live draft) wins over 'auto'
+     for the final pass too — no flip-flop between draft and final.
+     An explicit user language is always respected. */
+  const requestedLanguage = loadSettings().micLanguage;
   const assessment = Voice.assessRecording({
     durationMs, peakLevel: micPeakLevel, byteSize: blob.size,
   });
   stopMicTracks();
   if (!assessment.ok) {
+    restoreComposerAfterCancel(); // silent/too-short: draft was noise
     resetMic();
-    renderMessage(assessment.message, 'system');
+    renderMessage(t(assessment.reason === 'too-short' ? 'assessTooShort'
+      : assessment.reason === 'silent' ? 'assessSilent' : 'assessEmpty'), 'system');
     inputEl.focus();
     return;
   }
   syncMicButton();
-  setMicStatus(micEngineInUse === 'local' ? 'بيحوّل الكلام لنص محليًا…' : 'بيحوّل الكلام لنص…',
+  setMicStatus(micEngineInUse === 'local' ? t('transcribingLocal') : t('transcribing'),
     { transcribing: true });
   try {
+    /* Never run the final pass concurrently with a partial on the
+       same local pipeline; the draft result itself is discarded. */
+    if (micPartialPromise) { try { await micPartialPromise; } catch (_) {} }
+    /* Read the language only now: the in-flight partial may have just
+       learned (locked) the detected language, and the final pass must
+       inherit that lock instead of the pre-await 'auto'. */
+    const language = micPartials.languageFor(requestedLanguage);
     const { text, detectedLanguage, detectionFailed } =
       await transcribeRecording(blob, mimeType, language);
+    const baseText = micBaseText;
     resetMic();
+    inputEl.value = baseText; // final replaces the provisional draft
     appendTranscript(text); // review first — never auto-sent
+    /* Mic language drives reply language (v0.5.1). */
+    pendingMicLang = detectedLanguage || (requestedLanguage !== 'auto' ? requestedLanguage : null);
+    pendingMicText = text;
     if (detectionFailed) {
       // Never silently pass off the English-default fallback as a
       // detection: tell the user how to get a reliable transcript.
-      renderMessage('ما قدرتش أكتشف لغة الكلام تلقائيًا المرة دي، فالنص ممكن يكون مش دقيق. لو طلع ملخبط، اختار لغة المايك بنفسك من الإعدادات (مثلًا «عربي») وحاول تاني.', 'system');
-    } else if (detectedLanguage && language === 'auto') {
-      setMicStatus(`اكتشفت اللغة: ${Voice.languageLabel(detectedLanguage)}`);
+      renderMessage(t('detectionFailed'), 'system');
+    } else if (detectedLanguage && requestedLanguage === 'auto') {
+      setMicStatus(t('detectedLanguage', { language: micLanguageLabel(detectedLanguage) }));
       setTimeout(() => { if (micState === 'idle') setMicStatus(''); }, 3500);
     }
   } catch (err) {
-    resetMic();
+    resetMic(); // draft text stays in the composer, un-styled, editable
     renderMessage(micErrorMessage(err), 'system');
     inputEl.focus();
   }
 }
 
 async function startRecording(engine) {
+  /* Create + resume the AudioContext NOW, inside the click's user
+     activation. v0.4.8 created it after the getUserMedia await —
+     activation gone, context 'suspended', PCM tap fed nothing and
+     no live draft ever appeared. */
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx && !micAudioCtx) micAudioCtx = new Ctx();
+    if (micAudioCtx && micAudioCtx.state === 'suspended') {
+      micAudioCtx.resume().catch(() => {});
+    }
+  } catch (_) { micAudioCtx = null; }
+  /* Warm the live-draft model in the background (only if already
+     downloaded) so the first draft is inference, not model load. */
+  if (window.desktop && window.desktop.warmLocalWhisper) {
+    window.desktop.warmLocalWhisper({ quality: 'fast' }).catch(() => {});
+  }
   const generation = micSession.next();
   micState = 'requesting';
   micEngineInUse = engine;
   micCancelled = false;
   micPeakLevel = null;
+  micBaseText = inputEl.value;
+  micPartialText = '';
+  micPartialNote = '';
+  micPaused = false;
+  micPcmChunks = [];
+  micPartials.reset();
+  micPartialGeneration += 1;
   syncMicButton();
-  setMicStatus('بيطلب إذن المايك…', { transcribing: true });
+  setMicStatus(t('requestingMic'), { transcribing: true });
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({
@@ -819,7 +2672,7 @@ async function startRecording(engine) {
   if (mimeType === null) {
     stream.getTracks().forEach((t) => t.stop());
     resetMic();
-    renderMessage('تسجيل الصوت مش مدعوم في البيئة دي. جرب نسخة سطح المكتب أو Chrome حديث.', 'system');
+    renderMessage(t('micUnsupported'), 'system');
     return;
   }
   micStream = stream;
@@ -839,24 +2692,26 @@ async function startRecording(engine) {
   };
   recorder.onstop = () => {
     if (micRecorder !== recorder) return; // stale recorder, already reset
-    if (micCancelled) { resetMic(); inputEl.focus(); return; }
+    if (micCancelled) {
+      restoreComposerAfterCancel();
+      resetMic(); inputEl.focus(); return;
+    }
     finishRecording();
   };
   recorder.onerror = () => {
-    if (micRecorder === recorder && (micState === 'recording' || micState === 'stopping')) {
+    if (micRecorder === recorder && (micState === 'recording' || micState === 'paused' || micState === 'stopping')) {
+      restoreComposerAfterCancel();
       resetMic();
-      renderMessage('التسجيل وقف بسبب مشكلة في المايك. حاول تاني.', 'system');
+      renderMessage(t('micRecorderError'), 'system');
     }
   };
   /* Live level for silence detection (best-effort: recording still
      works if AudioContext is unavailable). */
   try {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    micAudioCtx = new Ctx();
-    /* Created after the getUserMedia await, so the click's user
-       activation may be gone and the context starts 'suspended'.
-       Resume it; until it is running, sampleMicLevel leaves the
-       peak unknown instead of falsely rejecting the take. */
+    if (!micAudioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      micAudioCtx = new Ctx();
+    }
     if (micAudioCtx.state === 'suspended' && micAudioCtx.resume) {
       micAudioCtx.resume().catch(() => {});
     }
@@ -864,21 +2719,44 @@ async function startRecording(engine) {
     micAnalyser = micAudioCtx.createAnalyser();
     micAnalyser.fftSize = 2048;
     source.connect(micAnalyser);
-  } catch (_) { micAudioCtx = null; micAnalyser = null; }
+    /* PCM tap for live partials: raw mono samples, paused audio
+       excluded. Routed through a zero-gain node so nothing echoes. */
+    micPcmRate = micAudioCtx.sampleRate;
+    micPcmNode = micAudioCtx.createScriptProcessor(4096, 1, 1);
+    micPcmNode.onaudioprocess = (e) => {
+      if (micState !== 'recording' || micPaused) return;
+      micPcmChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    };
+    const mute = micAudioCtx.createGain();
+    mute.gain.value = 0;
+    source.connect(micPcmNode);
+    micPcmNode.connect(mute);
+    mute.connect(micAudioCtx.destination);
+  } catch (_) { micAudioCtx = null; micAnalyser = null; micPcmNode = null; }
 
   micStartedAt = Date.now();
+  micTimerClock.start(micStartedAt);
   micState = 'recording';
   syncMicButton();
-  const micLang = loadSettings().micLanguage;
-  const langLabel = micLang === 'auto' ? 'تلقائي' : Voice.languageLabel(micLang);
+  const langLabel = micLanguageLabel(loadSettings().micLanguage);
   const updateStatus = () => {
-    sampleMicLevel();
-    setMicStatus(`بيسجّل (${langLabel}) — اضغط المايك للإيقاف`,
-      { timer: formatMicTimer(Date.now() - micStartedAt) });
+    if (micState !== 'recording' && micState !== 'paused') return;
+    if (!micPaused) sampleMicLevel();
+    const elapsed = micTimerClock.elapsed(Date.now());
+    if (elapsed >= Voice.MAX_DURATION_MS) { stopRecording(false); return; }
+    maybeStartPartial();
+    /* Short status FIRST (v0.4.9): «بيسمع وبيكتب…» fits the bar;
+       the old long sentence ellipsized away the important part. */
+    if (micAudioCtx && micAudioCtx.state === 'suspended') {
+      micAudioCtx.resume().catch(() => {});
+    }
+    const statusText = micState === 'paused'
+      ? t('pausedStatus', { language: langLabel, draft: '' })
+      : (micPartialNote || t('listeningWriting'));
+    setMicStatus(statusText, { timer: formatMicTimer(elapsed) });
   };
   updateStatus();
   micTimerId = setInterval(updateStatus, 250);
-  micMaxTimerId = setTimeout(() => stopRecording(false), Voice.MAX_DURATION_MS);
   micRecorder.start(250);
 }
 
@@ -901,7 +2779,7 @@ function stopRecording(cancel = false) {
   micCancelled = cancel;
   micState = decision.nextState; // 'stopping'
   syncMicButton();
-  setMicStatus(cancel ? 'بيوقف التسجيل…' : 'بيوقف وبيحوّل الكلام لنص…',
+  setMicStatus(cancel ? t('stoppingCancel') : t('stoppingTranscribe'),
     { transcribing: true });
   if (micTimerId) clearInterval(micTimerId);
   if (micMaxTimerId) clearTimeout(micMaxTimerId);
@@ -910,13 +2788,52 @@ function stopRecording(cancel = false) {
   if (!micRecorder || micRecorder.state === 'inactive') {
     /* Recorder already inactive but onstop has not run (or never
        will): finish from the chunks we have instead of losing them. */
-    if (micCancelled) { resetMic(); inputEl.focus(); } else finishRecording();
+    if (micCancelled) {
+      restoreComposerAfterCancel(); resetMic(); inputEl.focus();
+    } else finishRecording();
     return;
   }
   try { micRecorder.stop(); } catch (_) {
-    if (micCancelled) { resetMic(); inputEl.focus(); } else finishRecording();
+    if (micCancelled) {
+      restoreComposerAfterCancel(); resetMic(); inputEl.focus();
+    } else finishRecording();
   }
 }
+
+
+/* Pause/resume (v0.4.8): MediaRecorder pause excludes the paused
+   span from the audio; the PCM tap and the clock freeze too, and
+   partials stop scheduling until resumed. */
+function toggleMicPause() {
+  if (webSpeechRec) return; // no pause in the browser fallback
+  if (micState === 'recording' && micRecorder && micRecorder.state === 'recording') {
+    try { micRecorder.pause(); } catch (_) { return; }
+    micPaused = true;
+    micState = 'paused';
+    micTimerClock.pause(Date.now());
+  } else if (micState === 'paused' && micRecorder && micRecorder.state === 'paused') {
+    try { micRecorder.resume(); } catch (_) { return; }
+    micPaused = false;
+    micState = 'recording';
+    micTimerClock.resume(Date.now());
+  } else return;
+  syncMicButton();
+  /* Refresh the status line immediately (timer tick also does). */
+  const langLabel = micLanguageLabel(loadSettings().micLanguage);
+  setMicStatus(micState === 'paused'
+    ? t('pausedStatus', { language: langLabel, draft: '' })
+    : t('listeningWriting'),
+    { timer: formatMicTimer(micTimerClock.elapsed(Date.now())) });
+}
+$('micPauseBtn').addEventListener('click', toggleMicPause);
+$('micCancelBtn').addEventListener('click', () => {
+  if (webSpeechRec) {
+    webSpeechCancelled = true;
+    try { webSpeechRec.abort(); } catch (_) {
+      inputEl.value = webSpeechBaseText; autoGrow(); resetMic();
+    }
+  } else stopRecording(true); // X = cancel: discard, restore composer
+});
 
 /* Plain-browser, no-key fallback: Web Speech with the SELECTED
    language, interim results visible in the composer, no auto-send.
@@ -932,7 +2849,7 @@ function startWebSpeech(language) {
   micState = 'recording';
   micEngineInUse = 'webspeech';
   syncMicButton();
-  setMicStatus(`بيسمع (${language === 'auto' ? 'تلقائي' : Voice.languageLabel(language)}) — اضغط المايك للإيقاف`);
+  setMicStatus(t('webSpeechListening', { language: micLanguageLabel(language) }));
   rec.onresult = (e) => {
     /* Rebuild from the full results list every event — accumulating
        finals duplicates them, each event repeats earlier finals. */
@@ -940,14 +2857,14 @@ function startWebSpeech(language) {
     autoGrow();
   };
   rec.onerror = (e) => {
-    const messages = {
-      'not-allowed': 'المايك مرفوض في المتصفح. اسمح بالمايك من إعدادات الموقع وحاول تاني.',
-      'audio-capture': 'مش لاقي مايك على الجهاز. وصّل مايك وحاول تاني.',
-      'no-speech': 'ما سمعتش كلام. قرّب من المايك وحاول تاني.',
-      network: 'خدمة تحويل الكلام في المتصفح محتاجة إنترنت. وصّل الإنترنت وحاول تاني.',
-      'language-not-supported': 'اللغة المختارة مش مدعومة في خدمة كلام المتصفح. اختار «تلقائي» أو لغة تانية من الإعدادات.',
+    const messageKeys = {
+      'not-allowed': 'webSpeechNotAllowed',
+      'audio-capture': 'webSpeechNoMic',
+      'no-speech': 'webSpeechNoSpeech',
+      network: 'webSpeechNetwork',
+      'language-not-supported': 'webSpeechLangUnsupported',
     };
-    if (messages[e.error]) renderMessage(messages[e.error], 'system');
+    if (messageKeys[e.error]) renderMessage(t(messageKeys[e.error]), 'system');
   };
   rec.onend = () => {
     webSpeechRec = null;
@@ -963,7 +2880,7 @@ function startWebSpeech(language) {
 }
 
 micBtn.addEventListener('click', () => {
-  if (micState === 'recording') {
+  if (micState === 'recording' || micState === 'paused') {
     if (webSpeechRec) {
       micState = 'stopping'; // second click becomes a no-op below
       syncMicButton();
@@ -982,7 +2899,7 @@ micBtn.addEventListener('click', () => {
   });
   if (!selection.engine) {
     /* Never record-and-lose: explain first, open Settings. */
-    renderMessage(Voice.ERROR_MESSAGES[selection.code] || Voice.ERROR_MESSAGES.unknown, 'system');
+    renderMessage(t(VOICE_ERROR_KEYS[selection.code] || 'voiceErrorUnknown'), 'system');
     if ($('settings').classList.contains('hidden')) $('settingsBtn').click();
     return;
   }
@@ -996,25 +2913,26 @@ document.addEventListener('keydown', (e) => {
     try { webSpeechRec.abort(); } catch (_) {
       inputEl.value = webSpeechBaseText; autoGrow(); resetMic();
     }
-  } else if (micState === 'recording' || micState === 'requesting'
-    || micState === 'stopping') stopRecording(true);
+  } else if (micState === 'recording' || micState === 'paused'
+    || micState === 'requesting' || micState === 'stopping') stopRecording(true);
   else if (isChatsPanelOpen()) setChatsPanelOpen(false);
 });
 
 /* Local-model download progress from the main process. */
 if (window.desktop && window.desktop.onLocalWhisperProgress) {
   window.desktop.onLocalWhisperProgress((progress) => {
-    if (micState !== 'transcribing' || micEngineInUse !== 'local') return;
+    if (!['transcribing', 'recording', 'paused'].includes(micState)) return;
     if (progress.phase === 'downloading') {
       /* Percent + real MB ride in the timer slot (flex:none) so the
          ellipsis on the text can never truncate them at 400px.
          Percent is byte-honest since v0.4.6 (seeded model total). */
       const mb = progress.totalMB
         ? ` · ${progress.loadedMB || 0}/${progress.totalMB} MB` : '';
-      setMicStatus('بينزّل نموذج السمع (مرة واحدة)…',
-        { transcribing: true, timer: `${progress.percent}%${mb}` });
-    } else if (progress.phase === 'loading' || progress.phase === 'ready') {
-      setMicStatus('بيحوّل الكلام لنص محليًا…', { transcribing: true });
+      setMicStatus(micState === 'transcribing' ? t('downloadingModel') : t('partialDownloading'),
+        { transcribing: micState === 'transcribing', timer: `${progress.percent}%${mb}` });
+    } else if ((progress.phase === 'loading' || progress.phase === 'ready')
+      && micState === 'transcribing') {
+      setMicStatus(t('transcribingLocal'), { transcribing: true });
     }
   });
 }
@@ -1026,17 +2944,17 @@ function brainCard(brain, idx) {
   card.className = 'brain-card';
   card.innerHTML = `
     <div class="brain-head">
-      <span class="brain-kind ${brain.kind}">${brain.kind === 'local' ? 'محلي · Offline' : 'سحابي · Online'}</span>
+      <span class="brain-kind ${brain.kind}">${brain.kind === 'local' ? t('brainKindLocal') : t('brainKindCloud')}</span>
       <span class="brain-name" dir="auto"></span>
       <span class="brain-order">#${idx + 1}</span>
-      <button type="button" class="mini-btn" data-act="up" title="قدّم في الأولوية">↑</button>
-      <button type="button" class="mini-btn" data-act="down" title="أخّر في الأولوية">↓</button>
-      <button type="button" class="mini-btn danger" data-act="remove" title="امسح العقل">×</button>
+      <button type="button" class="mini-btn" data-act="up" title="${t('brainPriorityUp')}">↑</button>
+      <button type="button" class="mini-btn" data-act="down" title="${t('brainPriorityDown')}">↓</button>
+      <button type="button" class="mini-btn danger" data-act="remove" title="${t('deleteBrain')}">×</button>
     </div>
-    <label>الاسم<input data-f="name" type="text" dir="auto" /></label>
-    <label>رابط الـAPI<input data-f="baseUrl" type="url" dir="ltr" /></label>
-    <label>اسم النموذج<input data-f="model" type="text" dir="ltr" /></label>
-    <label>مفتاح الـAPI ${brain.kind === 'local' ? '(مش محتاج مفتاح)' : ''}<input data-f="apiKey" type="password" dir="ltr" autocomplete="off" placeholder="${brain.kind === 'local' ? 'بدون مفتاح' : 'API key'}" /></label>`;
+    <label>${t('brainName')}<input data-f="name" type="text" dir="auto" /></label>
+    <label>${t('brainApiUrl')}<input data-f="baseUrl" type="url" dir="ltr" /></label>
+    <label>${t('brainModel')}<input data-f="model" type="text" dir="ltr" /></label>
+    <label>${t('brainApiKey')} ${brain.kind === 'local' ? t('brainApiKeyOptional') : ''}<input data-f="apiKey" type="password" dir="ltr" autocomplete="off" placeholder="${brain.kind === 'local' ? t('brainNoKeyPlaceholder') : 'API key'}" /></label>`;
   card.querySelectorAll('input').forEach((inp) => { inp.value = brain[inp.dataset.f] || ''; });
   const nameEl = card.querySelector('.brain-name');
   nameEl.textContent = brain.name || '';
@@ -1057,12 +2975,15 @@ function brainCard(brain, idx) {
 function renderBrains() {
   const list = $('brainsList');
   list.innerHTML = '';
-  if (!draftBrains.length) list.innerHTML = '<p class="hint">لسه مفيش عقول. ضيف عقل سحابي مجاني أو عقل Ollama محلي من تحت.</p>';
+  if (!draftBrains.length) list.innerHTML = `<p class="hint">${t('noBrains')}</p>`;
   draftBrains.forEach((b, i) => list.appendChild(brainCard(b, i)));
 }
 $('addBrainBtn').addEventListener('click', () => {
-  const preset = PRESETS[$('presetSelect').value] || PRESETS.custom;
-  draftBrains.push({ name: preset.name, kind: preset.kind, baseUrl: preset.baseUrl, model: preset.model, apiKey: '' });
+  const presetKey = $('presetSelect').value;
+  const preset = PRESETS[presetKey] || PRESETS.custom;
+  const presetName = presetKey === 'ollama' ? t('presetNameOllama')
+    : presetKey === 'custom' ? t('presetNameCustom') : preset.name;
+  draftBrains.push({ name: presetName, kind: preset.kind, baseUrl: preset.baseUrl, model: preset.model, apiKey: '' });
   renderBrains();
 });
 /* Mic language: full Whisper list (~100 languages), auto first.
@@ -1070,19 +2991,21 @@ $('addBrainBtn').addEventListener('click', () => {
 function syncMicSettings() {
   const s = loadSettings();
   const langSelect = $('micLanguage');
-  if (langSelect.options.length !== Voice.LANGUAGES.length) {
-    langSelect.innerHTML = '';
-    for (const lang of Voice.LANGUAGES) {
-      const option = document.createElement('option');
-      option.value = lang.code;
-      option.textContent = lang.code === 'auto' ? lang.label : `${lang.label} (${lang.code})`;
-      langSelect.appendChild(option);
-    }
+  langSelect.innerHTML = '';
+  for (const lang of Voice.LANGUAGES) {
+    const option = document.createElement('option');
+    option.value = lang.code;
+    option.textContent = lang.code === 'auto' ? t('micLanguageAuto')
+      : lang.code === 'ar' ? `${t('micLanguageArabic')} (ar)`
+      : `${lang.label} (${lang.code})`;
+    langSelect.appendChild(option);
   }
   langSelect.value = s.micLanguage;
   $('micEngine').value = s.micEngine;
   $('micQuality').value = s.micQuality;
   $('openBehavior').value = s.openBehavior;
+  const vd = $('videoDuration'); if (vd) vd.value = String(s.videoDuration || 10);
+  $('appLanguage').value = s.appLanguage;
 }
 $('micLanguage').addEventListener('change', (e) => {
   const s = loadSettings();
@@ -1104,7 +3027,39 @@ $('openBehavior').addEventListener('change', (e) => {
   s.openBehavior = Chats.normalizeOpenBehavior(e.target.value);
   saveSettings(s);
 });
+/* App language applies immediately — no restart, no Save needed. */
+const videoDurationEl = $('videoDuration');
+if (videoDurationEl) videoDurationEl.addEventListener('change', (e) => {
+  const s = loadSettings();
+  s.videoDuration = Video.clampDuration(Number(e.target.value) || 10, 10);
+  saveSettings(s);
+});
+$('appLanguage').addEventListener('change', (e) => {
+  const s = loadSettings();
+  s.appLanguage = I18n.normalizeAppLanguage(e.target.value);
+  saveSettings(s);
+  applyAppLanguage(s.appLanguage);
+});
 syncMicSettings();
+
+
+/* Settings tabs (v0.4.9): one section at a time, segmented bar. */
+function showSettingsSection(name) {
+  document.querySelectorAll('[data-settings-tab]').forEach((tab) => {
+    const active = tab.dataset.settingsTab === name;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', String(active));
+  });
+  document.querySelectorAll('[data-settings-section]').forEach((card) => {
+    card.classList.toggle('active', card.dataset.settingsSection === name);
+  });
+  const scroll = document.querySelector('.settings-scroll');
+  if (scroll) scroll.scrollTop = 0;
+}
+document.querySelectorAll('[data-settings-tab]').forEach((tab) => {
+  tab.addEventListener('click', () => showSettingsSection(tab.dataset.settingsTab));
+});
+showSettingsSection('language');
 
 $('settingsBtn').addEventListener('click', () => {
   const s = loadSettings();
@@ -1122,11 +3077,14 @@ $('saveSettings').addEventListener('click', () => {
   s.micEngine = Voice.normalizeMicEngine($('micEngine').value);
   s.micQuality = Voice.normalizeMicQuality($('micQuality').value);
   s.openBehavior = Chats.normalizeOpenBehavior($('openBehavior').value);
+  const vdEl = $('videoDuration');
+  if (vdEl) s.videoDuration = Video.clampDuration(Number(vdEl.value) || 10, 10);
+  s.appLanguage = I18n.normalizeAppLanguage($('appLanguage').value);
   saveSettings(s);
   syncModeSelect();
   $('settings').classList.add('hidden');
   document.body.classList.remove('settings-open');
-  renderMessage(`اتحفظت الإعدادات على جهازك: ${s.brains.length} عقل. اسألني أي حاجة دلوقتي.`, 'system');
+  renderMessage(t('settingsSaved', { count: s.brains.length }), 'system');
 });
 
 /* Mode selector (header) + online/offline indicator */
@@ -1137,11 +3095,11 @@ $('headerMode').addEventListener('change', (e) => {
 function syncNetStatus() {
   const on = navigator.onLine;
   $('netDot').className = `net-dot ${on ? 'on' : 'off'}`;
-  $('netLabel').textContent = on ? 'متصل' : 'غير متصل';
+  $('netLabel').textContent = on ? t('netConnected') : t('netDisconnected'); // UI chrome
   document.querySelectorAll('.status-dot, .orb-dot').forEach((d) => { d.style.background = on ? '#2ee06f' : '#e5a13d'; });
 }
-window.addEventListener('online', () => { syncNetStatus(); renderMessage('رجع الإنترنت — العقول السحابية متاحة تاني.', 'system'); });
-window.addEventListener('offline', () => { syncNetStatus(); renderMessage('الإنترنت قطع — هكمل بالعقل المحلي لو مضبوط.', 'system'); });
+window.addEventListener('online', () => { syncNetStatus(); renderMessage(t('netBack'), 'system'); });
+window.addEventListener('offline', () => { syncNetStatus(); renderMessage(t('netGone'), 'system'); });
 syncModeSelect();
 syncNetStatus();
 function syncSearchToggle() {
@@ -1152,7 +3110,7 @@ $('searchToggle').addEventListener('click', () => {
   s.searchEnabled = s.searchEnabled === false ? true : false;
   saveSettings(s);
   syncSearchToggle();
-  renderMessage(s.searchEnabled ? 'البحث في المصادر مفعّل — الأسئلة المعلوماتية هتتحقق من مصادر موثوقة قبل الرد.' : 'البحث في المصادر متوقف — الردود من العقل مباشرة من غير تحقق.', 'system');
+  renderMessage(s.searchEnabled ? t('searchOn') : t('searchOff'), 'system');
 });
 syncSearchToggle();
 
@@ -1214,10 +3172,18 @@ makeDraggable($('orb'), { onClick: () => setCollapsed(false) });
 /* Saved conversations UI (v0.3.2) */
 function formatChatDate(ts) {
   try {
-    return new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(ts));
+    return new Intl.DateTimeFormat(I18n.localeFor(appLang), { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(ts));
   } catch (_) {
     return new Date(ts).toLocaleString();
   }
+}
+
+/* Untitled/default chat titles follow the app language; real
+   titles (from the user's first message) are chat content. */
+function displayChatTitle(chat) {
+  const title = String((chat && chat.title) || '').trim();
+  if (!title || title === 'محادثة جديدة' || title === 'New chat') return t('untitledChat');
+  return title;
 }
 
 function renderChatsList() {
@@ -1226,16 +3192,25 @@ function renderChatsList() {
   const list = $('chatsList');
   list.innerHTML = '';
   if (!saved.length) {
-    list.innerHTML = '<p class="chats-empty">لسه مفيش محادثات محفوظة.<br />ابعت أول رسالة وهتتحفظ هنا تلقائيًا.</p>';
+    list.innerHTML = `<p class="chats-empty">${t('chatsEmpty')}</p>`;
     return;
   }
-  const sorted = [...saved].sort((a, b) => b.updatedAt - a.updatedAt);
+  const sorted = Chats.sortChats(saved); // pinned first (v0.4.8)
+  let sectionShown = '';
   for (const chat of sorted) {
+    const section = chat.pinned ? 'pinned' : 'all';
+    if (section !== sectionShown && sorted.some((c) => c.pinned)) {
+      sectionShown = section;
+      const label = document.createElement('p');
+      label.className = 'chats-section-label';
+      label.textContent = section === 'pinned' ? t('pinnedSection') : t('allChatsSection');
+      list.appendChild(label);
+    }
     const item = document.createElement('div');
-    item.className = `chat-item${chat.id === activeChat.id ? ' active' : ''}`;
+    item.className = `chat-item${chat.id === activeChat.id ? ' active' : ''}${chat.pinned ? ' pinned' : ''}`;
     item.setAttribute('role', 'button');
     item.tabIndex = 0;
-    item.title = chat.title;
+    item.title = displayChatTitle(chat);
     const main = document.createElement('span');
     main.className = 'chat-item-main';
     const titleRow = document.createElement('span');
@@ -1243,26 +3218,39 @@ function renderChatsList() {
     const title = document.createElement('span');
     title.className = 'chat-item-title';
     title.dir = 'auto';
-    title.textContent = chat.title;
+    title.textContent = displayChatTitle(chat);
     titleRow.appendChild(title);
     if (chat.id === activeChat.id) {
       const current = document.createElement('span');
       current.className = 'chat-current-badge';
-      current.textContent = 'الحالية';
+      current.textContent = t('currentBadge');
       titleRow.appendChild(current);
     }
     const date = document.createElement('span');
     date.className = 'chat-item-date';
     date.textContent = formatChatDate(chat.updatedAt);
     main.append(titleRow, date);
+    const pin = document.createElement('button');
+    pin.type = 'button';
+    pin.className = `chat-item-pin${chat.pinned ? ' pinned' : ''}`;
+    pin.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="' + (chat.pinned ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 3h6l1 7 3 3H5l3-3z"/></svg>';
+    pin.title = chat.pinned ? t('unpin') : t('pin');
+    pin.setAttribute('aria-label', t(chat.pinned ? 'unpinChatLabel' : 'pinChatLabel', { title: displayChatTitle(chat) }));
+    pin.setAttribute('aria-pressed', String(Boolean(chat.pinned)));
+    pin.addEventListener('click', (e) => {
+      e.stopPropagation(); // pinning never opens/switches/closes
+      Chats.togglePin(chatState, chat.id);
+      persistChats();
+      renderChatsList(); // drawer stays open
+    });
     const del = document.createElement('button');
     del.type = 'button';
     del.className = 'chat-item-del';
     del.textContent = '×';
-    del.title = 'امسح المحادثة دي';
-    del.setAttribute('aria-label', `امسح محادثة: ${chat.title}`);
+    del.title = t('deleteChat');
+    del.setAttribute('aria-label', t('deleteChatLabel', { title: displayChatTitle(chat) }));
     del.addEventListener('click', (e) => { e.stopPropagation(); deleteSavedChat(chat.id); });
-    item.append(main, del);
+    item.append(main, pin, del);
     item.addEventListener('click', () => openChat(chat.id));
     item.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openChat(chat.id); }
@@ -1276,7 +3264,8 @@ function renderActiveChat() {
   if (!activeChat.messages.length) {
     messagesEl.innerHTML = `<div id="emptyHint" class="empty-hint">
         <img src="assets/icon.png" alt="" draggable="false" />
-        <p>اسألني عن أي حاجة، بأي لغة.<br />مونتاج، جرافيك، PDF، كود، شرح، أو حالة جهازك.</p>
+        <p class="welcome-title">${t('welcomeTitle')}</p>
+        <p class="welcome-subtitle">${t('welcomeSubtitle')}</p>
       </div>`;
   } else {
     for (const m of activeChat.messages) {
@@ -1341,7 +3330,7 @@ function deleteSavedChat(id) {
   const wasActive = id === activeChat.id;
   Chats.deleteChat(chatState, id);
   if (wasActive) {
-    const next = [...chatState.chats].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    const next = Chats.sortChats(chatState.chats)[0];
     activeChat = next || Chats.createChat();
     chatState.activeId = activeChat.id;
   }
@@ -1365,7 +3354,7 @@ $('addPromptBtn').addEventListener('click', () => {
 });
 $('clearMemories').addEventListener('click', () => {
   if (!memories.length) return;
-  if (!window.confirm('تمسح كل ذكرياتك الشخصية المحفوظة؟ ده مش هيتمسح من المحادثات نفسها.')) return;
+  if (!window.confirm(t('clearMemoriesConfirm'))) return;
   memories = [];
   persistLibrary();
 });
@@ -1379,23 +3368,32 @@ $('exportBtn').addEventListener('click', () => {
   a.download = `nemo-export-${new Date().toISOString().slice(0, 10)}.json`;
   a.click();
   URL.revokeObjectURL(a.href);
-  renderMessage('اتصدّرت بياناتك في ملف JSON (محادثات + ذاكرة + برومبتات + إعدادات) من غير مفاتيح API.', 'system');
+  renderMessage(t('exported'), 'system');
 });
+function importProblemText(problem) {
+  if (problem.code === 'not-export') return t('importProblemNotExport');
+  if (problem.code === 'bad-version') return t('importProblemVersion');
+  if (problem.code === 'bad-section') return t('importProblemSection', { section: problem.section });
+  return t('importProblemInvalid');
+}
 $('importInput').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   e.target.value = '';
   if (!file) return;
   let data;
   try { data = JSON.parse(await file.text()); } catch (_) {
-    renderMessage('الاستيراد فشل: الملف مش JSON صالح. اختار ملف تصدير من Nemo.', 'system');
+    renderMessage(t('importInvalidJson'), 'system');
     return;
   }
   const problem = Library.validateExport(data);
   if (problem) {
-    renderMessage(`الاستيراد فشل: ${problem}.`, 'system');
+    renderMessage(t('importFailed', { problem: importProblemText(problem) }), 'system');
     return;
   }
-  const chatsMerge = Library.mergeRecords(chatState.chats, data.chats || []);
+  const incomingChats = (data.chats || [])
+    .filter((c) => c && typeof c.id === 'string' && Array.isArray(c.messages))
+    .map((c) => Chats.normalizeChat(c)); // pinned flag preserved
+  const chatsMerge = Library.mergeRecords(chatState.chats, incomingChats);
   chatState.chats = chatsMerge.list;
   const memMerge = Library.mergeRecords(memories, data.memories || []);
   memories = memMerge.list;
@@ -1409,17 +3407,79 @@ $('importInput').addEventListener('change', async (e) => {
     if (data.settings.micEngine !== undefined) s.micEngine = Voice.normalizeMicEngine(data.settings.micEngine);
     if (data.settings.micQuality !== undefined) s.micQuality = Voice.normalizeMicQuality(data.settings.micQuality);
     if (data.settings.openBehavior !== undefined) s.openBehavior = Chats.normalizeOpenBehavior(data.settings.openBehavior);
+    if (data.settings.appLanguage !== undefined) s.appLanguage = I18n.normalizeAppLanguage(data.settings.appLanguage);
     for (const b of data.settings.brains || []) {
       if (b.baseUrl && !s.brains.some((x) => x.baseUrl === b.baseUrl && x.model === b.model)) {
         s.brains.push({ ...b, apiKey: '' }); // keys are never imported
       }
     }
     saveSettings(s);
-    syncModeSelect(); syncSearchToggle(); syncMicSettings();
+    syncModeSelect(); syncSearchToggle(); syncMicSettings(); applyAppLanguage(s.appLanguage);
   }
   persistChats(); persistLibrary(); renderActiveChat();
-  renderMessage(`تم الاستيراد والدمج: ${chatsMerge.added + chatsMerge.updated} محادثة، ${memMerge.added + memMerge.updated} ذكرى، ${promptMerge.added + promptMerge.updated} برومبت. مفاتيح API مش بتتنقل — دخّلها تاني من الإعدادات لو ضفت عقول جديدة.`, 'system');
+  renderMessage(t('importDone', { chats: chatsMerge.added + chatsMerge.updated, memories: memMerge.added + memMerge.updated, prompts: promptMerge.added + promptMerge.updated }), 'system');
 });
+/* ---- App UI language (v0.4.8) ----
+   Setting «لغة البرنامج / App language»: Arabic RTL, the other ten
+   languages LTR. Flipping document dir mirrors the whole layout
+   (logical CSS properties + flex): mic button, composer order,
+   drawer side, header controls, message alignment. Applies
+   immediately; chat content/titles and reply language untouched. */
+function buildAppLanguageOptions() {
+  const select = $('appLanguage');
+  select.innerHTML = '';
+  for (const code of I18n.APP_LANGUAGES) {
+    const option = document.createElement('option');
+    option.value = code;
+    option.textContent = I18n.LANGUAGE_NAMES[code];
+    select.appendChild(option);
+  }
+  select.value = appLang;
+}
+function applyAppLanguage(lang) {
+  appLang = I18n.normalizeAppLanguage(lang);
+  document.documentElement.lang = appLang;
+  document.documentElement.dir = I18n.dirFor(appLang);
+  document.querySelectorAll('[data-i18n]').forEach((el) => {
+    el.textContent = t(el.dataset.i18n);
+  });
+  document.querySelectorAll('[data-i18n-html]').forEach((el) => {
+    el.innerHTML = t(el.dataset.i18nHtml);
+  });
+  document.querySelectorAll('[data-i18n-title]').forEach((el) => {
+    el.title = t(el.dataset.i18nTitle);
+  });
+  document.querySelectorAll('[data-i18n-aria]').forEach((el) => {
+    el.setAttribute('aria-label', t(el.dataset.i18nAria));
+  });
+  document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+    el.placeholder = t(el.dataset.i18nPlaceholder);
+  });
+  document.querySelectorAll('[data-i18n-alt]').forEach((el) => {
+    el.alt = t(el.dataset.i18nAlt);
+  });
+  inputEl.dir = 'auto'; // composer follows what the user types/says
+  buildAppLanguageOptions();
+  syncNetStatus();
+  syncMicButton(); // mic + pause/cancel titles in the new language
+  syncMicSettings(); // mic-language option labels (auto/Arabic)
+  renderLibrary();
+  renderChatsList();
+  renderAgentChips();
+  if (!$('settings').classList.contains('hidden')) renderBrains();
+  /* Welcome block + saved source chips re-render in the new
+     language; never while a reply is streaming into its bubble. */
+  if (!sending) renderActiveChat();
+}
+buildAppLanguageOptions();
+applyAppLanguage(loadSettings().appLanguage);
+/* Warm the live-draft Whisper model in the background at launch
+   (main only loads it if already downloaded — no surprise download),
+   so the first recording drafts immediately (v0.4.9). */
+if (window.desktop && window.desktop.warmLocalWhisper) {
+  window.desktop.warmLocalWhisper({ quality: 'fast' }).catch(() => {});
+}
+
 renderLibrary();
 
 /* Open on a fresh New Chat (default) or the last conversation, per Settings */
@@ -1433,3 +3493,170 @@ $('imageLabel').addEventListener('keydown', (e) => {
     $('imageInput').click();
   }
 });
+
+/* Right-click context menu (Ahmed live: no options on right-click;
+   v0.6.1: Paste appeared but did nothing — API-key field is
+   type=password and navigator.clipboard.readText() is blocked in
+   Electron. Now: clipboard via main process, Paste shown ONLY when
+   the clipboard actually has content, insert at cursor in composer
+   AND every settings input). */
+(function initContextMenu() {
+  const Clip = window.NemoClipboard;
+  let menu = null;
+  let menuToken = 0;
+  function close() { if (menu) { menu.remove(); menu = null; } }
+  document.addEventListener('click', close);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+
+  async function readClip() {
+    if (window.desktop && window.desktop.readClipboard) {
+      try { return await window.desktop.readClipboard(); } catch (_) {}
+    }
+    try {
+      const text = await navigator.clipboard.readText();
+      return { text, hasText: !!text, hasImage: false, imageDataUrl: null };
+    } catch (_) { return { text: '', hasText: false, hasImage: false, imageDataUrl: null }; }
+  }
+
+  function insertText(editable, text, selStart, selEnd) {
+    editable.focus();
+    if (editable.isContentEditable) {
+      if (!document.execCommand('insertText', false, text)) {
+        document.execCommand('paste');
+      }
+    } else {
+      /* execCommand keeps native undo (Ctrl+Z) alive; setRangeText
+         fallback inserts at the saved cursor either way. */
+      try { editable.setSelectionRange(selStart, selEnd); } catch (_) {}
+      let done = false;
+      try { done = document.execCommand('insertText', false, text); } catch (_) {}
+      if (!done) {
+        const r = Clip.insertIntoValue(editable.value, selStart, selEnd, text);
+        editable.value = r.value;
+        try { editable.setSelectionRange(r.caret, r.caret); } catch (_) {}
+      }
+    }
+    editable.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  document.addEventListener('contextmenu', async (e) => {
+    e.preventDefault(); close();
+    const token = ++menuToken;
+    const target = e.target;
+    const editable = target.closest ? target.closest(Clip.EDITABLE_SELECTOR) : null;
+    const isComposer = editable === inputEl;
+    const img = target.closest ? target.closest('img') : null;
+    const vid = target.closest ? target.closest('video') : null;
+    const selection = String(window.getSelection ? window.getSelection() : '');
+    const bubble = target.closest ? target.closest('.msg') : null;
+    /* Save cursor/selection BEFORE the async clipboard check and
+       before menu clicks steal focus. */
+    const selStart = editable && !editable.isContentEditable ? editable.selectionStart : null;
+    const selEnd = editable && !editable.isContentEditable ? editable.selectionEnd : null;
+    const hasSel = editable && !editable.isContentEditable
+      ? selStart !== selEnd : !!selection;
+    const clip = await readClip();
+    if (token !== menuToken) return; // a newer right-click won
+    const items = [];
+    const add = (label, fn, enabled = true) => items.push({ label, fn, enabled });
+    add(t('ctxCopy'), async () => {
+      const text = selection || (editable && !editable.isContentEditable
+        ? editable.value.slice(selStart, selEnd) : '')
+        || (bubble ? bubble.innerText.trim() : '');
+      if (text && await copyPlainText(text)) showToast(rt('copiedToast'));
+    }, !!(selection || bubble || hasSel));
+    if (editable) {
+      add(t('ctxCut'), async () => {
+        if (editable.isContentEditable) {
+          editable.focus(); document.execCommand('cut');
+          editable.dispatchEvent(new Event('input', { bubbles: true }));
+          return;
+        }
+        const text = editable.value.slice(selStart, selEnd);
+        if (text && await copyPlainText(text)) {
+          editable.focus();
+          try { editable.setSelectionRange(selStart, selEnd); } catch (_) {}
+          if (!document.execCommand('delete')) {
+            const r = Clip.insertIntoValue(editable.value, selStart, selEnd, '');
+            editable.value = r.value;
+            try { editable.setSelectionRange(r.caret, r.caret); } catch (_) {}
+          }
+          editable.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      }, hasSel);
+      /* Paste ONLY when clipboard really has content (Ahmed). */
+      if (Clip.shouldShowPaste({ editable: true, isComposer,
+          hasText: clip.hasText, hasImage: clip.hasImage })) {
+        add(t('ctxPaste'), async () => {
+          const fresh = await readClip(); // clipboard may have changed
+          if (fresh.hasText) { insertText(editable, fresh.text, selStart, selEnd); return; }
+          if (fresh.hasImage && isComposer && fresh.imageDataUrl) {
+            const blob = await (await fetch(fresh.imageDataUrl)).blob();
+            attachMediaFiles([new File([blob], 'pasted.png', { type: blob.type || 'image/png' })]);
+            inputEl.focus();
+          }
+        });
+      }
+    }
+    add(t('ctxSelectAll'), () => {
+      if (editable) { editable.focus(); if (editable.select) editable.select();
+        else document.execCommand('selectAll'); }
+      else if (bubble) {
+        const range = document.createRange(); range.selectNodeContents(bubble);
+        const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+      }
+    }, !!(editable || bubble));
+    add(t('ctxShare'), async () => {
+      const text = selection || (bubble ? bubble.innerText.trim() : '');
+      if (navigator.share) { try { await navigator.share({ text }); return; } catch (_) {} }
+      if (text && await copyPlainText(text)) showToast(rt('copiedToast'));
+    }, !!(selection || bubble));
+    if (img || vid) {
+      add(t('ctxSaveMedia'), async () => {
+        const src = (img || vid).currentSrc || (img || vid).src;
+        try {
+          const blob = await (await fetch(src)).blob();
+          downloadBlob(blob, blob.type, img ? 'nemo-image' : 'nemo-video');
+        } catch (_) { window.open(src, '_blank', 'noopener'); }
+      });
+    }
+    if (img) {
+      add(t('ctxCopyImage'), async () => {
+        try {
+          const blob = await (await fetch(img.currentSrc || img.src)).blob();
+          const png = blob.type === 'image/png' ? blob : await (async () => {
+            const bmp = await createImageBitmap(blob);
+            const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+            c.getContext('2d').drawImage(bmp, 0, 0);
+            return new Promise((r) => c.toBlob(r, 'image/png'));
+          })();
+          if (window.desktop && window.desktop.writeClipboardImage) {
+            const dataUrl = await new Promise((r) => {
+              const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(png);
+            });
+            if (await window.desktop.writeClipboardImage(dataUrl)) {
+              showToast(rt('copiedToast')); return;
+            }
+          }
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+          showToast(rt('copiedToast'));
+        } catch (_) {}
+      });
+    }
+    menu = document.createElement('div');
+    menu.className = 'ctx-menu'; menu.setAttribute('role', 'menu');
+    for (const item of items) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'ctx-item'; b.textContent = item.label;
+      b.disabled = !item.enabled;
+      /* mousedown preventDefault keeps the editable's selection/caret */
+      b.addEventListener('mousedown', (ev) => ev.preventDefault());
+      b.addEventListener('click', async (ev) => { ev.stopPropagation(); close(); await item.fn(); });
+      menu.appendChild(b);
+    }
+    document.body.appendChild(menu);
+    const mw = menu.offsetWidth, mh = menu.offsetHeight;
+    menu.style.left = Math.max(4, Math.min(e.clientX, window.innerWidth - mw - 4)) + 'px';
+    menu.style.top = Math.max(4, Math.min(e.clientY, window.innerHeight - mh - 4)) + 'px';
+  });
+})();

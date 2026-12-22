@@ -9,9 +9,9 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder",
-    "test": "node tests/brains.test.js && node tests/chats.test.js && node tests/search.test.js && node tests/library.test.js && node tests/code-agent.test.js && node tests/voice.test.js && node tests/local-whisper.test.js && node tests/identity.test.js"
+    "test": "node tests/brains.test.js && node tests/chats.test.js && node tests/search.test.js && node tests/library.test.js && node tests/code-agent.test.js && node tests/voice.test.js && node tests/local-whisper.test.js && node tests/identity.test.js && node tests/images.test.js && node tests/i18n.test.js && node tests/imagegen.test.js && node tests/langdetect.test.js && node tests/video.test.js && node tests/clipboard.test.js && node tests/regen.test.js"
   },
-  "version": "0.4.7",
+  "version": "0.6.1",
   "author": "Ahmed Ali",
   "license": "MIT",
   "build": {
@@ -44,7 +44,8 @@
       "node_modules/onnxruntime-node/**",
       "node_modules/@huggingface/**",
       "node_modules/@img/**",
-      "node_modules/sharp/**"
+      "node_modules/sharp/**",
+      "src/whisper-worker.js"
     ]
   },
   "dependencies": {

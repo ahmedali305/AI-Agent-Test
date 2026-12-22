@@ -294,5 +294,95 @@ const errRes = (status) => ({ ok: false, status, json: async () => ({}) });
   assert.strictEqual(Voice.composeWebSpeechText('نص قديم', []), 'نص قديم');
   pass('web speech rebuild: finals not duplicated, base text preserved');
 
+
+  // 12) Live partial scheduler: single in-flight, new-audio gate,
+  //     pause gate, language lock, explicit language respected
+  const sched = Voice.createPartialScheduler();
+  assert.strictEqual(sched.shouldRun({ audioMs: 1000 }), false, 'too little audio for first draft');
+  assert.strictEqual(sched.shouldRun({ audioMs: 1800 }), true, 'v0.4.9 first draft at 1.8s');
+  assert.strictEqual(sched.shouldRun({ audioMs: 9000, paused: true }), false, 'paused never schedules');
+  assert.strictEqual(sched.begin(1800), true);
+  assert.strictEqual(sched.shouldRun({ audioMs: 20000 }), false, 'single in-flight');
+  assert.strictEqual(sched.begin(20000), false, 'second begin rejected while in flight');
+  assert.strictEqual(sched.end('ar'), 'ar', 'first detection locks');
+  assert.strictEqual(sched.languageFor('auto'), 'ar', 'locked language reused');
+  assert.strictEqual(sched.languageFor('fr'), 'fr', 'explicit language beats lock');
+  assert.strictEqual(sched.shouldRun({ audioMs: 3000 }), false, 'needs >=1.5s new audio');
+  assert.strictEqual(sched.shouldRun({ audioMs: 3300 }), true);
+  sched.begin(3300); sched.fail();
+  assert.strictEqual(sched.isInFlight(), false, 'failure frees the slot silently');
+  assert.strictEqual(sched.lockedLanguage(), 'ar', 'lock survives a failed partial');
+  sched.markUnavailable();
+  assert.strictEqual(sched.shouldRun({ audioMs: 30000 }), false, 'unavailable stops partials');
+  sched.reset();
+  assert.strictEqual(sched.lockedLanguage(), null);
+  assert.strictEqual(sched.shouldRun({ audioMs: 1800 }), true, 'reset re-arms scheduler');
+  // Paused state stops like recording (finish from pause)
+  assert.deepStrictEqual(Voice.micStopDecision('paused', false),
+    { action: 'stop', nextState: 'stopping' });
+  assert.deepStrictEqual(Voice.micStopDecision('paused', true),
+    { action: 'stop', nextState: 'stopping' });
+  pass('partial scheduler: in-flight/new-audio/pause gates + language lock');
+
+  // 13) Partial composer composition + cancel restore contract
+  assert.strictEqual(Voice.composePartialText('', 'اهلا بيك'), 'اهلا بيك');
+  assert.strictEqual(Voice.composePartialText('نص قديم', 'جديد'), 'نص قديم جديد');
+  assert.strictEqual(Voice.composePartialText('نص قديم ', 'جديد'), 'نص قديم جديد');
+  assert.strictEqual(Voice.composePartialText('نص قديم', ''), 'نص قديم',
+    'empty partial leaves base untouched (cancel restores base)');
+  assert.strictEqual(Voice.composePartialText('', ''), '');
+  pass('partial draft composes after base text, replaced not appended');
+
+  // 14) Recording timer excludes paused time
+  const clock = Voice.createRecordingTimer();
+  clock.start(1000);
+  assert.strictEqual(clock.elapsed(4000), 3000);
+  clock.pause(4000);
+  assert.strictEqual(clock.isPaused(), true);
+  assert.strictEqual(clock.elapsed(14000), 3000, 'timer frozen while paused');
+  clock.resume(14000);
+  assert.strictEqual(clock.elapsed(16000), 5000, 'only recorded time counts');
+  clock.pause(16000); clock.pause(17000);
+  assert.strictEqual(clock.elapsed(20000), 5000, 'double pause is a no-op');
+  clock.reset();
+  assert.strictEqual(clock.elapsed(99999), 0);
+  pass('recording timer freezes on pause, resumes cleanly');
+
+  // 15) PCM downsample to 16kHz for partials
+  const tone48 = new Float32Array(48000).fill(0.5);
+  const down = Voice.downsampleTo16k(tone48, 48000);
+  assert.strictEqual(down.length, 16000);
+  assert.ok(Math.abs(down[0] - 0.5) < 1e-6);
+  assert.strictEqual(Voice.downsampleTo16k(tone48, 16000), tone48, '16k passes through');
+  assert.strictEqual(Voice.downsampleTo16k(new Float32Array(0), 48000).length, 0);
+  pass('downsampleTo16k: 48k -> 16k, passthrough at 16k');
+
+  // 16) v0.4.8 addendum wiring: welcome + partial concurrency/language
+  const fs = require('fs');
+  const path = require('path');
+  const appSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'app.js'), 'utf8');
+  const htmlSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.html'), 'utf8');
+  /* Welcome is app-language driven now (v0.4.8 i18n): English mode
+     shows the exact two-liner; Arabic mode its Arabic twin. */
+  assert.ok(htmlSrc.includes('data-i18n="welcomeTitle"'), 'welcome title via i18n');
+  assert.ok(htmlSrc.includes('data-i18n="welcomeSubtitle"'), 'welcome subtitle via i18n');
+  assert.ok(appSrc.includes("${t('welcomeTitle')}"), 'dynamic welcome via i18n');
+  const I18n = require('../src/i18n.js');
+  assert.strictEqual(I18n.t('en', 'welcomeTitle'), "Hi, I'm Nemo");
+  assert.strictEqual(I18n.t('en', 'welcomeSubtitle'), 'Your personal assistant');
+  assert.ok(!htmlSrc.includes('اسألني عن أي حاجة، بأي لغة.'), 'old Arabic welcome removed');
+  // Stale partial from a cancelled take blocks a new partial (no
+  // concurrent local pipelines after cancel -> immediate restart).
+  const gateAt = appSrc.indexOf('if (micPartialPromise) return;');
+  const beginAt = appSrc.indexOf('micPartials.begin(audioMs)');
+  assert.ok(gateAt !== -1 && beginAt !== -1 && gateAt < beginAt, 'partial gate before begin');
+  assert.ok(appSrc.includes('if (generation === micPartialGeneration) micPartials.fail();'),
+    'stale partial rejection cannot fail the new scheduler');
+  // Final language is read after awaiting the in-flight partial.
+  const awaitAt = appSrc.indexOf('await micPartialPromise');
+  const langAt = appSrc.indexOf('const language = micPartials.languageFor(requestedLanguage);');
+  assert.ok(awaitAt !== -1 && langAt > awaitAt, 'final language read after partial await');
+  pass('welcome two-liner via i18n + partial concurrency/language wiring');
+
   console.log(`\n${n}/${n} voice tests passed`);
 })().catch((e) => { console.error('FAIL:', e); process.exit(1); });

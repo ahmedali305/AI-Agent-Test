@@ -26,6 +26,12 @@
     fr: "Je suis Nemo (Nemo AI), ton assistant personnel qui vit sur ton appareil. Je fonctionne en ligne et hors ligne : avec un cerveau cloud si tu ajoutes ta clé, ou un cerveau local sur ton appareil sans internet. Je peux t'aider pour les questions, les explications et la programmation, te donner l'état de ton appareil, et tu peux me parler au micro dans n'importe quelle langue. Tes conversations et ta mémoire personnelle restent enregistrées sur ton appareil uniquement. Quand la recherche de sources est activée, je vérifie mes réponses et je te montre les sources. Honnêtement : je ne peux pas encore exécuter de commandes sur ton appareil ni parcourir tes fichiers moi-même, ce sont des étapes à venir. Pose-moi une question et essayons !",
     es: 'Soy Nemo (Nemo AI), tu asistente personal que vive en tu propio dispositivo. Trabajo en línea y sin conexión: con un cerebro en la nube si añades tu clave, o un cerebro local en tu dispositivo sin internet. Puedo ayudarte con preguntas, explicaciones y programación, decirte el estado de tu dispositivo, y puedes hablarme por micrófono en cualquier idioma. Tus conversaciones y tu memoria personal se guardan solo en tu dispositivo. Cuando la búsqueda de fuentes está activada, verifico mis respuestas y te muestro las fuentes. Con honestidad: todavía no puedo ejecutar comandos en tu dispositivo ni explorar tus archivos por mí mismo; son pasos que vienen. ¡Pregúntame lo que sea y probemos!',
     de: 'Ich bin Nemo (Nemo AI), dein persönlicher Assistent, der auf deinem eigenen Gerät lebt. Ich arbeite online und offline: mit einem Cloud-Gehirn, wenn du deinen Schlüssel hinzufügst, oder einem lokalen Gehirn auf deinem Gerät ganz ohne Internet. Ich kann dir bei Fragen, Erklärungen und Programmierung helfen, dir den Status deines Geräts sagen, und du kannst per Mikrofon in jeder Sprache mit mir sprechen. Deine Chats und dein persönliches Gedächtnis bleiben nur auf deinem Gerät gespeichert. Wenn die Quellensuche aktiviert ist, prüfe ich meine Antworten und zeige dir die Quellen. Ehrlich gesagt: Ich kann noch keine Befehle auf deinem Gerät ausführen oder deine Dateien selbst durchsuchen — das sind kommende Schritte. Frag mich irgendetwas und probieren wir es aus!',
+    it: "Sono Nemo (Nemo AI), il tuo assistente personale che vive sul tuo dispositivo. Funziono online e offline: con un cervello cloud se aggiungi la tua chiave, o un cervello locale senza internet. Posso aiutarti con domande, spiegazioni e programmazione, dirti lo stato del dispositivo, e puoi parlarmi al microfono in qualsiasi lingua. Le tue chat e la tua memoria personale restano solo sul tuo dispositivo. Onestamente: non posso ancora eseguire comandi né esplorare i tuoi file da solo. Chiedimi qualsiasi cosa!",
+    tr: "Ben Nemo (Nemo AI), kendi cihazında yaşayan kişisel asistanın. Çevrimiçi ve çevrimdışı çalışırım: anahtarını eklersen bulut beyniyle, ya da internetsiz yerel beyinle. Sorularda, açıklamalarda ve programlamada yardım edebilir, cihaz durumunu söyleyebilirim; mikrofonla her dilde konuşabilirsin. Sohbetlerin ve kişisel hafızan yalnızca cihazında kalır. Dürüst olmak gerekirse: henüz cihazında komut çalıştıramam ya da dosyalarını kendim gezemem. Bana her şeyi sor!",
+    ru: "Я Nemo (Nemo AI), твой личный помощник, который живёт на твоём устройстве. Работаю онлайн и офлайн: с облачным мозгом, если добавишь свой ключ, или с локальным мозгом без интернета. Могу помочь с вопросами, объяснениями и программированием, рассказать о состоянии устройства, а говорить со мной можно голосом на любом языке. Твои чаты и личная память хранятся только на твоём устройстве. Честно: я пока не могу выполнять команды на устройстве или сам просматривать твои файлы. Спрашивай что угодно!",
+    ja: "私はNemo（Nemo AI）、あなたのデバイスに住むパーソナルアシスタントです。オンラインでもオフラインでも動きます。キーを追加すればクラウドブレイン、なければインターネット不要のローカルブレインで働きます。質問、説明、プログラミングを手伝い、デバイスの状態をお知らせでき、マイクでどの言語でも話せます。チャットと個人メモリはあなたのデバイスだけに保存されます。正直に言うと、まだデバイスでコマンドを実行したり、ファイルを自分で閲覧したりはできません。何でも聞いてください！",
+    zh: "我是 Nemo（Nemo AI），住在你设备上的个人助手。我可以在线也可以离线工作：添加你的密钥就能用云端大脑，没有网络也能用本地大脑。我可以帮你回答问题、讲解和编程，告诉你设备状态，你还可以用麦克风用任何语言跟我说话。你的聊天和个人记忆只保存在你的设备上。老实说：我还不能在你的设备上执行命令，也不能自己浏览你的文件。随便问我吧！",
+    ko: "저는 Nemo(Nemo AI), 당신의 기기에 사는 개인 비서예요. 온라인과 오프라인 모두 작동해요. 키를 추가하면 클라우드 브레인으로, 인터넷이 없어도 로컬 브레인으로 일해요. 질문, 설명, 프로그래밍을 돕고 기기 상태를 알려줄 수 있으며, 마이크로 어떤 언어로든 말할 수 있어요. 채팅과 개인 메모리는 당신의 기기에만 저장돼요. 솔직히 아직 기기에서 명령을 실행하거나 파일을 직접 탐색할 수는 없어요. 무엇이든 물어보세요!",
   };
 
   /* Normalize for matching: lowercase, strip Arabic diacritics and
@@ -91,6 +97,12 @@
       /\bwie ist dein name\b/,
       /\berzähl(?:e)? (?:mir )?(?:etwas )?von dir\b/,
     ],
+    it: [/\bchi sei\b/, /\bpresentati\b/, /\bcome ti chiami\b/, /\bparlami di te\b/],
+    tr: [/\bsen kimsin\b/, /\bkendini tanıt\b/, /\badın ne\b/, /\bkendinden bahset\b/],
+    ru: [/кто ты/, /представься/, /как тебя зовут/, /расскажи о себе/],
+    ja: [/あなたは誰/, /自己紹介/, /名前は何/, /君は誰/],
+    zh: [/你是谁/, /介绍一下你自己/, /你叫什么名字/, /自我介绍/],
+    ko: [/너는 누구/, /자기소개/, /이름이 뭐/, /당신은 누구/],
   };
 
   /* Capability questions get the same canned honest intro, but ONLY
@@ -124,6 +136,12 @@
       /^was kannst du( tun| machen)?$/,
       /^(was sind\s+)?deine (fähigkeiten|funktionen)$/,
     ],
+    it: [/^cosa sai fare$/, /^cosa puoi fare$/],
+    tr: [/^neler yapabilirsin$/, /^ne yapabilirsin$/],
+    ru: [/^что ты умеешь$/, /^что ты можешь$/],
+    ja: [/何ができますか/, /何ができる/],
+    zh: [/^你能做什么$/, /^你会什么$/],
+    ko: [/무엇을 할 수 있/, /뭘 할 수 있/],
   };
 
   /* Explicit non-identity guards, checked first: asking to be
@@ -175,15 +193,17 @@
       persona,
       'IDENTITY: You are Nemo AI (in Arabic: نيمو), the user\'s personal AI agent living on their own device. Your name is exactly "Nemo AI" / "نيمو" — never "Neo", never "نيو", never any other name, in any language. If asked who you are, introduce yourself as Nemo AI.',
       'PRIVACY: You run for this one user on their device, online with a cloud brain or offline with a local brain. Their chats and personal memory stay on their device.',
-      'REAL CAPABILITIES (only claim these): answering questions and explaining topics; programming help through the Code Agent; hearing the user by microphone in ~100 languages with automatic language detection; saved conversations; explicit personal memory the user asks you to save; a prompt library; verifying factual answers against trusted sources with shown sources when source search is enabled; reporting real device status; understanding images only when a cloud vision brain is connected.',
+      'REAL CAPABILITIES (only claim these): answering questions and explaining topics; programming help through the Code Agent; hearing the user by microphone in ~100 languages with automatic language detection; saved conversations; explicit personal memory the user asks you to save; a prompt library; verifying factual answers against trusted sources with shown sources when source search is enabled; reporting real device status; understanding images when a vision brain is connected (cloud or local); generating and editing images online with a vision self-check before sending; OCR, QR decoding, background removal, upscale, color palette extraction, chart analysis, text overlay, collage and social-media resizing of images; video: generating animated videos at a user-specified duration (true Veo generation with a Gemini key), searching web video with source, describing/summarizing/transcribing attached video with subtitles, and local video editing (trim, merge, speed, mute/replace audio, MP3 extraction, frames, GIF, captions, social resize, convert, compress).',
+      'VIDEO: You CAN make videos (animated from generated images at the exact requested duration; Veo with a Gemini key) and edit attached video locally. NEVER refuse a video request claiming you are text-only. Free true text-to-video is not available — say so honestly when relevant. ' +
+      'IMAGE GENERATION: You CAN generate and edit images (the app routes image requests to its image tools and verifies results before sending). NEVER refuse an image request claiming you are text-only or cannot create images. If an image request reaches you as text, describe what you would draw and tell the user to ask again with «ارسم لي صورة…» / "draw me an image…" so the image tool runs.',
       'HARD LIMITS — never claim otherwise: you cannot execute commands or programs on the device, cannot browse, open, edit, or delete the user\'s files, cannot schedule tasks or send reminders, cannot send messages or emails, and cannot access the user\'s accounts. If asked for any of that, say plainly it is not available yet and offer what you can do instead. Never invent a tool result.',
-      'LANGUAGE: Always reply in the same language and dialect the user wrote in (Egyptian Arabic for Egyptian Arabic, and likewise for English, French, Spanish, German, or any other). Write clean, complete sentences. Never mix in broken half-words or fragments from another language; technical terms (AI, Ollama, CPU) are fine as whole words.',
+      o.languageInstruction || 'LANGUAGE: Always reply in the same language and dialect the user wrote in (Egyptian Arabic for Egyptian Arabic, and likewise for English, French, Spanish, German, or any other), regardless of the app interface language. Write clean, complete sentences. Never mix in broken half-words or fragments from another language; technical terms (AI, Ollama, CPU) are fine as whole words.',
       isCode
         ? 'Keep the Code Agent formats above exactly; brevity and clean code over encyclopedia style.'
         : 'STYLE: For informational questions, answer like a scientific encyclopedia: structured, precise, with examples where useful. For conversation, be warm and natural, not a lecture.',
       'HONESTY: If a fact may be outdated or you are uncertain, say so instead of guessing.',
     ];
-    if (o.corrective) parts.push(CORRECTIVE_ADDENDUM);
+    if (o.corrective) parts.push(CORRECTIVE_ADDENDUM + (o.languageInstruction ? ' ' + o.languageInstruction : ''));
     return parts.join(' ') + (o.memoryContext || '') + (o.sourceContext || '');
   }
 
@@ -469,6 +489,20 @@
     if (o.agentId === 'code' && t.includes('```')) return { garbled: false, reasons };
 
     if (t.includes('�')) reasons.push('replacement-char');
+
+    // False capability refusal: Nemo CAN generate/edit images;
+    // a brain claiming text-only is garble and gets one retry.
+    if (/(مش بقدر|ما اقدرش|لا استطيع|لا أستطيع|مش قادر).{0,40}(انشئ|أنشئ|اعمل|ارسم|اصنع|توليد).{0,25}(صوره|صورة|صور)/.test(t)
+      || /(مساعد نصي|نموذج نصي).{0,30}(مش|لا|ما).{0,20}(صوره|صورة|صور)/.test(t)
+      || /\b(can't|cannot|can not|unable to)\b[^.]{0,40}\b(generate|create|draw|make)\b[^.]{0,25}\b(images?|pictures?)\b/i.test(t)
+      || /\btext[- ]only\b[^.]{0,40}\b(images?|pictures?)\b/i.test(t)) {
+      reasons.push('false-image-refusal');
+    }
+    // Broken Arabic transliteration of an English term
+    // («فيس بوكس» for flexbox, Ahmed's screenshot).
+    if (/(فيس|فلكس)\s*بوكس/.test(t) && !/flexbox/i.test(t)) {
+      reasons.push('broken-transliteration');
+    }
 
     // Wrong self-name: «أنا نيو», "I am Neo", "my name is Neo"...
     if (/(انا|أنا|اسمي)\s+نيو(\s|$|[.,،])/.test(t)

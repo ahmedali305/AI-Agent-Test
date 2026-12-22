@@ -81,13 +81,29 @@ function buildTranscribeOptions(language, modelId = MODEL_ID) {
 function pickDetectedLanguage(logits, langToId) {
   if (!logits || !langToId || typeof langToId !== 'object') return null;
   let best = null;
+  let second = -Infinity;
+  const scores = [];
   for (const [token, tokenId] of Object.entries(langToId)) {
     const match = /^<\|([a-z]{2,3})\|>$/.exec(token);
     if (!match || !Number.isInteger(tokenId)) continue;
     const score = logits[tokenId];
     if (typeof score !== 'number' || !Number.isFinite(score)) continue;
-    if (!best || score > best.score) best = { code: match[1], tokenId, score };
+    scores.push(score);
+    if (!best || score > best.score) {
+      if (best) second = Math.max(second, best.score);
+      best = { code: match[1], tokenId, score };
+    } else if (score > second) second = score;
   }
+  if (!best) return null;
+  /* Softmax probability over language tokens only (v0.4.9 sanity):
+     a short Arabic phrase («شايف ايه») was once detected as Chinese
+     and transcribed as «你看什么?». Low confidence must not lock a
+     language or override the user's app language. */
+  const max = best.score;
+  let denom = 0;
+  for (const score of scores) denom += Math.exp(score - max);
+  best.confidence = denom > 0 ? 1 / denom : 0;
+  best.margin = second === -Infinity ? Infinity : best.score - second;
   return best;
 }
 
@@ -269,7 +285,7 @@ function createLocalTranscriber({ loadPipeline, onProgress = () => {} } = {}) {
   /* samples: 16kHz mono Float32Array (renderer decodes + resamples).
      online is only used to explain a first-download failure: a
      cached model loads fine offline, so we always try first. */
-  async function transcribe(samples, language = 'auto', { online = true, quality = 'high' } = {}) {
+  async function transcribe(samples, language = 'auto', { online = true, quality = 'high', preferredLanguage = null } = {}) {
     const audio = samples instanceof Float32Array
       ? samples
       : Float32Array.from(samples || []);
@@ -293,9 +309,22 @@ function createLocalTranscriber({ loadPipeline, onProgress = () => {} } = {}) {
     let detectionFailed = false;
     if (requested === 'auto') {
       const detected = await detectWithRetry(pipeline, audio);
+      const preferred = Voice.normalizeLanguage(preferredLanguage);
       if (detected && Voice.isValidLanguage(detected.code) && detected.code !== 'auto') {
         detectedLanguage = detected.code;
         effectiveLanguage = detected.code;
+        /* Sanity (v0.4.9): weak detection that disagrees with the
+           app language is more likely a mis-detection (short phrase,
+           noise) than a language switch — trust the app language.
+           Strong detection always wins, any language still works. */
+        const confidence = typeof detected.confidence === 'number' ? detected.confidence : 1;
+        if (confidence < 0.6 && preferred !== 'auto' && preferred !== detected.code) {
+          detectedLanguage = preferred;
+          effectiveLanguage = preferred;
+        }
+      } else if (preferred !== 'auto') {
+        detectedLanguage = preferred;
+        effectiveLanguage = preferred;
       } else {
         detectionFailed = true;
       }

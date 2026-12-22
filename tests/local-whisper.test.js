@@ -155,6 +155,11 @@ const samples = new Float32Array(16000).fill(0.1); // 1s of 16kHz mono
   assert.strictEqual(Local.pickDetectedLanguage(logits, null), null);
   assert.strictEqual(Local.pickDetectedLanguage(new Float32Array(10), langToId), null,
     'out-of-range token ids yield null, not a crash');
+  const weak = new Float32Array(10); weak[1] = 5; weak[2] = 4.9;
+  const weakPick = Local.pickDetectedLanguage(weak, { '<|zh|>': 1, '<|ar|>': 2 });
+  assert.ok(weakPick.confidence < 0.6, 'close call = low confidence (sanity gate)');
+  const strong = new Float32Array(10); strong[2] = 9;
+  assert.ok(Local.pickDetectedLanguage(strong, { '<|zh|>': 1, '<|ar|>': 2 }).confidence > 0.9);
   pass('pickDetectedLanguage argmaxes over lang_to_id tokens only');
 
   // 8) detectLanguageWithPipeline: one generate step, captured logits

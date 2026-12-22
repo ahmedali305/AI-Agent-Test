@@ -228,7 +228,8 @@ ok('temperature: 0.3 general, 0.2 code and corrective retry', () => {
 ok('app.js wiring: identity branch, temperature in body, guard retry', () => {
   const app = fs.readFileSync(path.join(__dirname, '..', 'src', 'app.js'), 'utf8');
   assert.ok(app.includes('Identity.identityReply(text)'));
-  assert.ok(app.includes('temperature: temperatureFor(agent.id, corrective)'));
+  assert.ok(app.includes('temperatureFor(agent.id, corrective)'));
+  assert.ok(app.includes('Regen.regenTemperature(agent.id, regenOpts.strong)'), 'regen hotter');
   assert.ok(app.includes('Identity.guardReply({'));
   assert.ok(app.includes('Identity.buildSystemPrompt({'));
   assert.ok(app.includes("guarded.kept === 'retry'"),
@@ -302,3 +303,17 @@ ok('app.js wiring: identity branch, temperature in body, guard retry', () => {
 
   console.log(`\nidentity: ${passed} passed`);
 })().catch((err) => { console.error(err); process.exit(1); });
+// v0.5.1: identity in all 11 UI languages + false image refusal garble.
+assert.strictEqual(identityReply('chi sei?').lang, 'it');
+assert.strictEqual(identityReply('sen kimsin?').lang, 'tr');
+assert.strictEqual(identityReply('кто ты?').lang, 'ru');
+assert.strictEqual(identityReply('あなたは誰ですか').lang, 'ja');
+assert.strictEqual(identityReply('你是谁').lang, 'zh');
+assert.strictEqual(identityReply('너는 누구야?').lang, 'ko');
+assert.ok(detectGarble('أنا مساعد نصي ومش بقدر أنشئ صور، والفيس بوكس نظام تخطيط').garbled);
+assert.ok(detectGarble('Sorry, I cannot generate images because I am text-only.').garbled);
+assert.ok(!detectGarble('الـflexbox نظام تخطيط مرن في CSS بيوزع العناصر على محور واحد').garbled);
+assert.ok(!detectGarble('hello world this is a clean reply').garbled);
+assert.ok(buildSystemPrompt({}).includes('NEVER refuse an image'));
+assert.ok(buildSystemPrompt({ languageInstruction: 'REPLY ONLY IN French' }).includes('REPLY ONLY IN French'));
+console.log('identity v0.5.1 extra checks passed');
