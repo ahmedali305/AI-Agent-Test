@@ -757,7 +757,7 @@ function stopOrbDrag() {
   }
   return was;
 }
-ipcMain.handle('window-drag-start', () => {
+ipcMain.handle('window-drag-start', (_e, point) => {
   if (!win) return null;
   stopOrbDrag();
   const cursor = screen.getCursorScreenPoint();
@@ -765,8 +765,10 @@ ipcMain.handle('window-drag-start', () => {
   const size = collapsed ? ORB : { width: b.width, height: b.height };
   // Clamp the grab point inside the window: a stale/scaled offset
   // outside the orb is exactly what made it jump away from the mouse.
-  const grabDX = Math.min(Math.max(cursor.x - b.x, 0), size.width);
-  const grabDY = Math.min(Math.max(cursor.y - b.y, 0), size.height);
+  const rawDX = point && Number.isFinite(point.grabDX) ? point.grabDX : cursor.x - b.x;
+  const rawDY = point && Number.isFinite(point.grabDY) ? point.grabDY : cursor.y - b.y;
+  const grabDX = Math.min(Math.max(rawDX, 0), size.width);
+  const grabDY = Math.min(Math.max(rawDY, 0), size.height);
   orbDrag = { grabDX, grabDY, lastX: cursor.x, lastY: cursor.y, timer: null };
   orbDrag.timer = setInterval(() => {
     if (!win || !orbDrag) return;
@@ -777,6 +779,13 @@ ipcMain.handle('window-drag-start', () => {
     const sz = collapsed ? ORB : { width: bb.width, height: bb.height };
     const pos = clampPosition(c.x - orbDrag.grabDX, c.y - orbDrag.grabDY, sz);
     if (pos.x !== bb.x || pos.y !== bb.y) {
+      // v1.1.4 (Ahmed live after v1.1.3): dragging up made the orb
+      // sink slowly and refuse to rise. Re-forcing size with
+      // setBounds on every 16ms tick fights Windows display scaling:
+      // each scaled resize shifts the effective origin downward.
+      // Size is already locked (lockSize + setResizable(false) when
+      // collapsed), so move position ONLY during drag; size is
+      // re-checked once in stopOrbDrag.
       win.setPosition(Math.round(pos.x), Math.round(pos.y));
     }
   }, 16);

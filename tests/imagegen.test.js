@@ -32,8 +32,9 @@ assert.strictEqual(I.detectImageIntent('شيل الخلفية في CSS'), null, 
 assert.strictEqual(I.detectImageIntent('استخرج النص من الصورة'), null, 'no-image ocr hijack');
 assert.ok(I.pollinationsUrl('a cat & dog', 7).includes('a%20cat%20%26%20dog'));
 assert.ok(I.pollinationsUrl('x', 7).includes('seed=7'));
-assert.deepStrictEqual(I.parseVerdict('{"match":true,"issues":"","correctedPrompt":""}'),
+assert.deepStrictEqual(I.parseVerdict('{"match":true,"checks":{"subjects":true,"action":true,"objects":true,"noExtra":true,"anatomy":true},"issues":"","correctedPrompt":""}'),
   { match: true, issues: '', correctedPrompt: '' });
+assert.strictEqual(I.parseVerdict('{"match":true,"issues":"","correctedPrompt":""}').match, false, 'no checklist = never verified');
 assert.strictEqual(I.parseVerdict('{"match":false,"issues":"extra finger","correctedPrompt":"fix hands"}').match, false);
 assert.strictEqual(I.parseVerdict('garbage'), null);
 assert.ok(I.verifyPrompt('a cat').includes('a cat'));

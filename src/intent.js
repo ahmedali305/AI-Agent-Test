@@ -91,7 +91,7 @@
     'design', 'render', 'produce', 'cree', 'genere', 'dessine',
     'crea', 'genera', 'dibuja', 'erstelle', 'generiere', 'zeichne',
     'disegna', 'olustur', 'cria', 'desenha', 'gera', 'maak', 'teken',
-    'buat', 'создай', 'сгенерируй', 'сделай', 'нарисуй',
+    'buat', 'made','created','creating','generated','generating','drew','drawing','painted','designed','rendered','produced','fais','fait','fabrique','haz','hecho','disena','mach','mache','gemacht','male','fai','fatto','yap','yapti','faz','feito','gemaakt','dibuat','banao','banaya','بساز','درست','צור','צייר','φτιαξε','zrob','stworz','створи','tao','lam','ทำ','สร้าง', 'создай', 'сгенерируй', 'сделай', 'нарисуй',
   ];
   const WANT_RE = /(عايز|عاوز|نفسي|اريد|بدي|ابغي|محتاج|\bwant\b|\bwish\b|je veux|je voudrais|quiero|ich will|ich mochte|voglio|istiyorum|хочу)/i;
   const STYLE_RE = /(كرتون|انمي|ليجو|بيكسار|ديزني|ستايل|cartoon|anime|lego|pixar|disney|watercolor|pixel|style|estilo|stile|stil|стиль)/i;

@@ -325,6 +325,27 @@ function appendLinkifiedText(parent, text) {
   }
   if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
 }
+
+function appendInlineMarkdown(parent,text){
+  const re=/\*\*\*(.+?)\*\*\*|(\*\*|__)(.+?)\2|(?<!\*)\*(?![\s0-9])([^\*\n]+?)(?<![\s0-9])\*(?!\*)|~~(.+?)~~/g;let last=0,m;
+  while((m=re.exec(text))!==null){
+    if(m.index>last)appendLinkifiedText(parent,text.slice(last,m.index));
+    const el=document.createElement(m[5]?'s':(m[4]?'em':'strong'));
+    appendLinkifiedText(el,m[1]||m[3]||m[4]||m[5]||'');parent.appendChild(el);last=m.index+m[0].length;
+  }
+  if(last<text.length)appendLinkifiedText(parent,text.slice(last));
+}
+function appendMarkdownBlocks(parent,text){
+  const lines=String(text||'').split('\n');let list=null;
+  const closeList=()=>{list=null;};
+  lines.forEach((line,i)=>{
+    const h=/^(#{1,6})\s+(.+)$/.exec(line);const li=/^\s*(?:[-*•]|\d+[.)])\s+(.+)$/.exec(line);
+    if(h){closeList();const el=document.createElement('strong');el.className='md-heading';appendInlineMarkdown(el,h[2]);parent.appendChild(el);}
+    else if(li){const want=/^\s*\d/.test(line)?'ol':'ul';if(!list||list.tagName.toLowerCase()!==want){list=document.createElement(want);list.className='md-list';parent.appendChild(list);}const item=document.createElement('li');appendInlineMarkdown(item,li[1]);list.appendChild(item);}
+    else{closeList();appendInlineMarkdown(parent,line);}
+    if(i<lines.length-1&&!li)parent.appendChild(document.createTextNode('\n'));
+  });
+}
 function renderRichText(div, text) {
   div.textContent = '';
   const parts = String(text || '').split(/```([^\s`]*)\n?([\s\S]*?)```/gi);
@@ -378,7 +399,7 @@ function renderRichText(div, text) {
           const code = document.createElement('code');
           code.className = 'inline-code'; code.dir = 'ltr'; code.textContent = chunk;
           div.appendChild(code);
-        } else appendLinkifiedText(div, chunk);
+        } else appendMarkdownBlocks(div, chunk);
       });
     }
   }
@@ -1085,10 +1106,12 @@ async function askBrain(agent, userText, imageDataUrl, priorHistory, onToken, so
   }) + '\n\n' + Relevance.instruction() + (planText ? '\n\nInternal plan to follow (do not repeat it verbatim):\n' + planText : '') + (regenOpts ? '\n\n' + Regen.variationInstruction(
     Lang.nameFor(replyLang || currentReplyLang), regenOpts.previousReply, regenOpts.strong) : '');
   const isVision = !!imageDataUrl;
+  const effectiveBrains=isVision?(routedBrains||[]).filter(b=>b&&b.vision):routedBrains;
+  if(isVision&&!effectiveBrains.length){const e=new Error('no-vision-model');e.code='no-vision-model';e.attempts=[];throw e;}
   let result = await askWithFallback({
     /* Vision queue is pre-built (vision models only); askWithFallback
        still applies mode/online filtering on top of it. */
-    brains: routedBrains, mode: s.mode, online: navigator.onLine,
+    brains: effectiveBrains, mode: s.mode, online: navigator.onLine,
     /* v0.4.10: vision requests are NOT streamed — Groq scout
        rejected Ahmed's streamed, history-laden payload with a 400.
        Minimal clean payload below; reply reveals after completion. */
@@ -1202,7 +1225,7 @@ function brainErrorText(err, lang) {
   if (err && err.code === 'model-error') return rt('brainModelError', null, lang);
   if (err && err.code === 'empty-reply') return rt('brainEmptyReply', null, lang);
   if (err && err.code === 'no-brain') return rt('brainNoneAvailable', null, lang);
-  return (err && err.message) || rt('brainNoneAvailable', null, lang);
+  return rt('providerFriendly', null, lang);
 }
 
 
@@ -1301,7 +1324,7 @@ function appendProviderDetail(div, detail) {
   const sum = document.createElement('summary');
   sum.textContent = rt('providerDetails');
   const body = document.createElement('div');
-  body.dir = 'ltr'; body.textContent = detail;
+  body.textContent = rt('providerFriendly');
   det.append(sum, body);
   div.after(det);
 }
@@ -1382,7 +1405,7 @@ async function generateImageOnce(prompt, s, attempt = 0) {
 async function enhanceImagePrompt(text, agent) {
   try {
     const r = await askBrain(agent,
-      'Turn this image request into ONE detailed English image-generation prompt. '
+      'Translate this image request faithfully into ONE detailed English image-generation prompt. Preserve EVERY subject, action, object, count and setting exactly; add no person/animal/object not requested; if action is jumping/leaping say airborne mid-jump. '
       + 'Reply with ONLY the prompt, no quotes, no explanation. Request: ' + text,
       null, [], null);
     const p = r.text.trim().replace(/^["']|["']$/g, '');
@@ -1544,7 +1567,7 @@ async function handleImageTool(intent, text, image, bubble, agent, images = [], 
     const prompt = await enhanceImagePrompt(text, agent);
     let dataUrl;
     try { dataUrl = await generateImageOnce(prompt, s); }
-    catch (err) { finishText(rt('imageGenFailed', { reason: String(err.message || err).slice(0, 160) })); return; }
+    catch (err) { finishText(rt('imageGenFailed', { reason: rt('providerFriendly') })); return; }
     lastImageSubject = text;
     setWorkingStatus(bubble, rt('verifyingImage'));
     let verdict = null;
@@ -1746,18 +1769,26 @@ async function handleImageTool(intent, text, image, bubble, agent, images = [], 
        woman because vision description failed silently and the prompt
        had no subject. Now: vision-brain description -> local caption
        floor -> remembered subject. Never generate subject-less. */
-    let description = '';
+    let description = ''; const refDescriptions = [];
+    const refImages = (images && images.length ? images : [image]).slice(0, 4);
     try {
       const queue = await buildVisionQueue(s);
       if (queue.length) {
-        const img = await prepareVisionImage(image);
-        const r = await askBrain(agent,'Describe this image in detail in English for image regeneration: subject, pose, clothes, background, style, colors. Only the description.',img,[],null,'',false,queue);
-        description = r.text.trim();
+        for (const ref of refImages) {
+          const img = await prepareVisionImage(ref);
+          const r = await askBrain(agent,'Describe this reference image in detail in English for image editing: person identity features, face, hair, pose, exact clothes/outfit, objects, background, style, colors. Only the description.',img,[],null,'',false,queue);
+          if (r.text.trim()) refDescriptions.push(r.text.trim());
+        }
+        description = refDescriptions.join(' | ');
       }
     } catch (_) {}
     if (!description) {
-      description = await localVisionCaption(image,
-        (pct) => { setWorkingStatus(bubble, rt('visionDownloading', { pct })); }) || '';
+      for (const ref of refImages) {
+        const cap = await localVisionCaption(ref,
+          (pct) => { setWorkingStatus(bubble, rt('visionDownloading', { pct })); });
+        if (cap) refDescriptions.push(cap);
+      }
+      description = refDescriptions.join(' | ');
     }
     if (!description && lastImageSubject) description = lastImageSubject;
     if (!description) {
@@ -1767,17 +1798,17 @@ async function handleImageTool(intent, text, image, bubble, agent, images = [], 
     }
     const stylePhrase = intent.style || ImageGen.parseStyle(text);
     setWorkingStatus(bubble, rt('drawingImage'));
-    let prompt = LocalVision.stylePrompt(description, stylePhrase, text);
+    let prompt = intent.reference ? LocalVision.referenceEditPrompt(refDescriptions.length?refDescriptions:[description], text, intent.operation) : LocalVision.stylePrompt(description, stylePhrase, text);
     for (let attempt = 0; attempt < 2; attempt += 1) {
       let dataUrl;
       try { dataUrl = await generateImageOnce(prompt, s); }
-      catch (err) { finishText(rt('imageGenFailed',{reason:String(err.message||err).slice(0,160)})); return; }
+      catch (err) { finishText(rt('imageGenFailed',{reason:rt('providerFriendly')})); return; }
       setWorkingStatus(bubble, rt('verifyingImage'));
       const newCaption = await localVisionCaption(dataUrl, (pct) => { setWorkingStatus(bubble, rt('visionDownloading', { pct })); });
       const preserved = newCaption
         ? LocalVision.subjectPreserved(description, newCaption) : null;
-      const verdict = await verifyGeneratedImage(dataUrl, description, agent, s);
-      const okSubject = preserved === true || (preserved === null && verdict && verdict.match === true);
+      const verdict = await verifyGeneratedImage(dataUrl, intent.reference ? (text + '. References: ' + description) : description, agent, s);
+      const okSubject = verdict && verdict.match === true && preserved !== false;
       if (okSubject) {
         lastImageSubject = description;
         finishImage(rt('imageVerified'), dataUrl,
@@ -1787,7 +1818,7 @@ async function handleImageTool(intent, text, image, bubble, agent, images = [], 
       }
       /* Unrelated subject: retry stronger once, then REJECT — never
          send Ahmed a random woman instead of his cartoon dog. */
-      prompt = LocalVision.stylePrompt(description, stylePhrase, text)
+      prompt = (intent.reference ? LocalVision.referenceEditPrompt(refDescriptions.length?refDescriptions:[description], text, intent.operation) : LocalVision.stylePrompt(description, stylePhrase, text))
         + ' IMPORTANT: the previous attempt changed the subject. The subject MUST be exactly: '
         + description + '. No people unless the original has people.';
       if (attempt === 1) {
@@ -1883,9 +1914,18 @@ function checkTasks(){const now=Date.now();let list=loadTasks(),changed=false;li
 setInterval(checkTasks,20000);renderTasks();
 async function handleDocument(doc, text, bubble, agent) {
   const question = text || 'Summarize this document: key points, structure, and anything important.';
+  if (!doc.text || !doc.text.trim()) {
+    bubble.remove();
+    addMessage(rt('docNoText',{name:doc.name}), 'assistant');
+    return;
+  }
   const prompt = Docs.buildQAPrompt({ question, document: doc });
   try {
-    const result = await askBrain(agent, prompt, null, [], () => {}, '', false, null, currentReplyLang);
+    let result = await askBrain(agent, prompt, null, [], () => {}, '', false, null, currentReplyLang);
+    if (Docs.isExtractionRefusal(result.text)) {
+      result = await askBrain(agent, prompt + '\n\nIMPORTANT: The file content above was extracted locally. Answer from it now; do not refuse and do not ask for conversion.', null, [], () => {}, '', true, null, currentReplyLang);
+    }
+    if (Docs.isExtractionRefusal(result.text)) result = { text: Docs.localSummary(doc, currentReplyLang) };
     bubble.remove();
     const div = addMessage(result.text, 'assistant');
     attachRegenerate(div);
@@ -1897,7 +1937,7 @@ async function handleDocument(doc, text, bubble, agent) {
     row.appendChild(btn); div.after(row);
   } catch (err) {
     bubble.remove();
-    addMessage(rt('docFailed', { reason: String((err && err.message) || err).slice(0, 140) }), 'assistant');
+    addMessage(rt('docFailed', { reason: rt('reasonBadRequest') }), 'assistant');
   }
 }
 function downloadBlob(blob, mime, prefix, exactName) {
@@ -2655,12 +2695,16 @@ async function collectAttachmentContext(entries, bubble) {
               .map((e) => `- ${e.name} (${Attach.formatSize(e.size)})`).join('\n')
           : `[Archive: ${f.name}, ${Attach.formatSize(f.size)}] (contents listing only supported for ZIP)`);
       } else if (entry.kind === 'document') {
-        if (entry.parsed) parts.push(`[Document: ${f.name}]\n${(entry.parsed.text || '').slice(0, 30000)}`);
+        if (!entry.parsed) {
+          try { entry.parsed = await Docs.parseFile({ name: f.name, arrayBuffer: await f.arrayBuffer() }); } catch (_) {}
+        }
+        if (entry.parsed && entry.parsed.text) parts.push(`[Document extracted locally: ${f.name}]\n${entry.parsed.text.slice(0, 30000)}`);
+        else if (entry.parsed) parts.push(`[Document opened locally: ${f.name}] No extractable text was found inside; say that honestly and do not ask for conversion.`);
         else {
           const bytes = new Uint8Array(await f.arrayBuffer());
           parts.push(Attach.looksTextual(bytes)
-            ? `[Document: ${f.name}]\n${new TextDecoder().decode(bytes).slice(0, 30000)}`
-            : `[Document: ${f.name}, ${Attach.formatSize(f.size)}, type ${f.type || Attach.extOf(f.name)}] (binary format not extractable here)`);
+            ? `[Document extracted locally: ${f.name}]\n${new TextDecoder().decode(bytes).slice(0, 30000)}`
+            : `[Document: ${f.name}, ${Attach.formatSize(f.size)}, type ${f.type || Attach.extOf(f.name)}] Nemo could not extract text from this binary format; explain that honestly.`);
         }
       } else { // code / unknown
         const bytes = new Uint8Array(await f.arrayBuffer());
@@ -2680,9 +2724,12 @@ async function handleAttachments(entries, text, bubble, agent) {
   const context = await collectAttachmentContext(entries, bubble);
   const question = text || 'Summarize and explain the attached file(s): key points and anything important.';
   try {
-    const result = await askBrain(agent,
-      question + '\n\n--- Attached file content ---\n' + context.slice(0, 60000),
+    let result = await askBrain(agent,
+      question + '\n\nThe attached content below was extracted locally by Nemo. Never claim you cannot read it or ask for conversion.\n\n--- Attached file content ---\n' + context.slice(0, 60000),
       null, [], () => {}, '', false, null, currentReplyLang);
+    if (Docs.isExtractionRefusal(result.text) && !/No extractable text|could not extract/.test(context)) {
+      result = { text: context.slice(0, 6000) };
+    }
     bubble.remove();
     const div = addMessage(result.text, 'assistant');
     attachRegenerate(div);
@@ -4127,9 +4174,9 @@ async function handleSend(userText, regenCtx = null) {
   const images = regenCtx ? (regenCtx.images || []) : attachedImages.slice();
   const videos = regenCtx ? (regenCtx.videos || []) : attachedVideos.slice();
   const audio = regenCtx ? (regenCtx.audio || null) : attachedAudio;
-  const fileEntries = regenCtx ? [] : attachedFiles.slice();
+  const fileEntries = regenCtx ? (regenCtx.fileEntries || []) : attachedFiles.slice();
   if (!regenCtx) clearImage();
-  lastSendCtx = { text, image, images, videos, audio, replyLang,
+  lastSendCtx = { text, image, images, videos, audio, fileEntries, replyLang,
     webIndex: regenCtx ? (regenCtx.webIndex || 0) : 0,
     previousReply: regenCtx ? (regenCtx.previousReply || '') : '',
     regenCount: regenCtx ? (regenCtx.regenCount || 0) : 0 };
@@ -4480,7 +4527,7 @@ async function handleSend(userText, regenCtx = null) {
         { videos: videos.length ? videos : (lastVideoInChat && lastMediaKind === 'video' ? [lastVideoInChat] : []), audio, webIndex: regenCtx ? (regenCtx.webIndex || 0) : 0 });
       return;
     }
-    let imgIntent = ImageGen.detectImageIntent(text, { hasImage: !!(image || lastImageInChat) });
+    let imgIntent = ImageGen.detectImageIntent(text, { hasImage: !!(image || lastImageInChat), imageCount: images.length });
     if (howToChat && imgIntent
         && (imgIntent.type === 'generate' || imgIntent.type === 'websearch')) imgIntent = null;
     if (imgIntent && !(imgIntent.type === 'generate' && image)) {
@@ -4597,7 +4644,7 @@ async function handleSend(userText, regenCtx = null) {
           (pct) => { setWorkingStatus(bubble, rt('visionDownloading', { pct })); })
           || rt('visionNoModel');
         if (reply === rt('visionNoModel')) { planOutcome = 'failed'; planReason = Connectors.UI_TEXT[replyLang === 'ar' ? 'ar' : 'en'].planNoBrain; }
-        pendingProviderDetail = lastVisionDiag;
+        pendingProviderDetail = 'provider';
       } else if (!queue.length && !image) {
         /* No usable brain: the demo/offline reply is NOT execution. */
         planOutcome = 'failed';
@@ -4629,10 +4676,20 @@ async function handleSend(userText, regenCtx = null) {
              error so a failure is diagnosable, never generic. */
           const detail = [...(err.attempts || [])].reverse()
             .find((a) => !a.ok && a.detail);
-          if (detail) pendingProviderDetail = detail.detail;
+          if (detail) pendingProviderDetail = 'provider';
           result = null;
         }
         if (result) {
+        if (image && result.text) {
+          try {
+            const verifierQueue=visionQueue.filter(b=>!result.brain||b.model!==result.brain.model||b.baseUrl!==result.brain.baseUrl);
+            const vq=verifierQueue.length?verifierQueue:visionQueue;
+            const verified=await askBrain(agent,
+              'Verify this image description against the actual image. If it is accurate, repeat it unchanged. If any person/object/action is wrong, rewrite the whole description correctly in '+(currentReplyLang==='ar'?'Arabic':'the same language')+'. Only describe visible details; do not guess gender/identity if unclear. Description:\n'+result.text,
+              visionImage, [], null, '', true, vq, replyLang, tinyImage);
+            const vt=(verified.text||'').trim(); if(vt.length>=10&&!/cannot|can't|unable|\u0644\u0627 \u064a\u0645\u0643\u0646\u0646\u064a|\u0644\u0627 \u0623\u0633\u062a\u0637\u064a\u0639|as an ai/i.test(vt))result={...result,text:vt};
+          } catch (_) {}
+        }
         /* Anti-garble guard (v0.4.7): if the reply looks garbled
            (wrong self-name, broken Latin fragments in Arabic,
            repetition loops), retry ONCE with a corrective prompt
@@ -4706,25 +4763,28 @@ async function handleSend(userText, regenCtx = null) {
            previous reply, or drifted to another language -> retry
            ONCE stronger (hotter + explicit variation + pinned lang),
            keep whichever is different and in the right language. */
-        if (regenCtx && regenCtx.previousReply && !image) {
-          const det = Lang.detect(reply);
-          const langDrift = det && det.confidence === 'high' && det.lang !== replyLang
-            && agent.id !== 'code';
-          if (langDrift || Regen.isNearIdentical(reply, regenCtx.previousReply)) {
+        if (regenCtx && regenCtx.previousReply) {
+          let bestText=reply;let bestScore=Regen.similarity(reply,regenCtx.previousReply);
+          for(let attempt=0;attempt<3;attempt++){
+            const det = Lang.detect(bestText);
+            const langDrift = det && det.confidence === 'high' && det.lang !== replyLang && agent.id !== 'code';
+            if(!langDrift && !Regen.isNearIdentical(bestText, regenCtx.previousReply))break;
             try {
               setWorkingStatus(bubble, rt('thinking'));
-              const again = await askBrain(agent, text, visionImage, priorHistory, onToken,
-                window.NemoSearch.buildSourceContext(sources), false,
+              const again = await askBrain(agent,
+                attempt===2 ? ('Rewrite the following answer in completely different wording, same meaning/facts, only in '+Lang.nameFor(replyLang)+'. Do not reuse any sentence:\n'+regenCtx.previousReply) : text,
+                visionImage, priorHistory, onToken,
+                window.NemoSearch.buildSourceContext(sources), attempt>0,
                 image ? visionQueue : null, replyLang, tinyImage,
                 { previousReply: regenCtx.previousReply, strong: true });
-              const det2 = Lang.detect(again.text);
-              const drift2 = det2 && det2.confidence === 'high' && det2.lang !== replyLang;
-              if (again.text && !drift2
-                  && (!Regen.isNearIdentical(again.text, regenCtx.previousReply) || langDrift)) {
-                result = again; reply = again.text; garbleNote = false;
-              }
-            } catch (_) { /* keep first regen result */ }
+              if(!again.text)continue;
+              const score=Regen.similarity(again.text,regenCtx.previousReply);
+              const det2=Lang.detect(again.text);const drift2=det2&&det2.confidence==='high'&&det2.lang!==replyLang;
+              if(!drift2&&score<bestScore){result=again;bestText=again.text;bestScore=score;garbleNote=false;}
+              if(!drift2&&!Regen.isNearIdentical(bestText,regenCtx.previousReply))break;
+            } catch (_) { break; }
           }
+          reply=bestText;
         }
         garbleNote = guarded.garbled;
         if (result.fallbackUsed && !(result.attempts || []).every((a) => a.name === result.brain.name)) {
@@ -4742,13 +4802,13 @@ async function handleSend(userText, regenCtx = null) {
         }
       }
     }
+    if (garbleNote && Identity.detectGarble(reply,{agentId:agent.id}).garbled) {
+      reply=rt('unclearRetry');planOutcome='failed';planReason=reply;
+    }
     if (bubble.textContent !== reply) await revealText(bubble, reply);
     finalizeAssistant(bubble, reply, meta, null, { plan: planOutcome, reason: planReason });
     if (pendingProviderDetail) appendProviderDetail(bubble, pendingProviderDetail);
     if (reply && reply.includes('ollama pull moondream')) appendMoondreamOffer(bubble);
-    if (garbleNote) {
-      addMessage(rt('garbleNote'), 'system');
-    }
   } catch (err) {
     if (err.streamInterrupted && err.partialText) {
       // Brain died mid-reply: keep what was shown, never mix in another brain.
@@ -4886,14 +4946,21 @@ async function attachMediaFiles(files) {
     attachedFiles.push(entry);
     renderAttachChips();
     try {
+      const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+      const sniffed = Attach.sniffKind(head, file.name);
+      if (sniffed) entry.kind = sniffed;
       if (entry.kind === 'image') {
         entry.dataUrl = await blobToDataUrl(file);
-      } else if (entry.kind === 'document'
-          && /\.(pdf|docx|xlsx|csv|tsv|txt|md)$/i.test(file.name || '')) {
+        if (!/^data:image\//i.test(entry.dataUrl)) {
+          const ext = Attach.extOf(file.name);
+          const mime = {png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif',bmp:'image/bmp',svg:'image/svg+xml',avif:'image/avif'}[ext] || 'image/png';
+          entry.dataUrl = entry.dataUrl.replace(/^data:[^;]*/, 'data:' + mime);
+        }
+      } else if (entry.kind === 'document') {
         entry.parsed = await Docs.parseFile({ name: file.name, arrayBuffer: await file.arrayBuffer() });
       }
     } catch (err) {
-      renderMessage(t('docFailed', { reason: String((err && err.message) || err).slice(0, 140) }), 'system');
+      renderMessage(t('docFailed', { reason: rt('reasonBadRequest') }), 'system');
     }
     syncAttachments(); renderAttachChips();
   }
@@ -6014,12 +6081,12 @@ $('closeBtn').addEventListener('click', () => {
    image drag is disabled in CSS/HTML so the cursor never shows
    not-allowed. */
 function makeDraggable(el, { onClick = null, ignore = null } = {}) {
-  let startX = 0, startY = 0, lastX = 0, lastY = 0, dragging = false, moved = false, rafId = 0;
+  let startX = 0, startY = 0, lastX = 0, lastY = 0, grabDX = 0, grabDY = 0, dragging = false, moved = false, rafId = 0;
   el.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     if (ignore && e.target.closest(ignore)) return;
     dragging = true; moved = false;
-    startX = lastX = e.screenX || e.clientX; startY = lastY = e.screenY || e.clientY;
+    startX = lastX = e.screenX || e.clientX; startY = lastY = e.screenY || e.clientY; grabDX = e.clientX || 0; grabDY = e.clientY || 0;
     try { el.setPointerCapture(e.pointerId); } catch (_) {}
     /* v1.1.3: do NOT start a window drag on pointerdown. A click
        with no movement must never move the orb (Ahmed video: it
@@ -6034,7 +6101,7 @@ function makeDraggable(el, { onClick = null, ignore = null } = {}) {
       /* Main polls the OS cursor itself; renderer screen coords are
          never trusted for positioning (scaling feedback loop). */
       if (window.desktop && window.desktop.dragStart) {
-        window.desktop.dragStart().catch(() => {});
+        window.desktop.dragStart({ grabDX, grabDY }).catch(() => {});
       }
     }
     lastX = e.screenX; lastY = e.screenY;

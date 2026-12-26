@@ -1442,3 +1442,6 @@ body.dragging .orb{animation:none!important}
 .onboard-card .nemo-select-wrap{width:100%}
 .onboard-card .nemo-select-btn{min-height:44px}
 .onboard-row{position:sticky;bottom:-16px;background:#1b1e2e;padding:10px 0 2px}
+.msg .md-heading{display:block;font-size:1.05em;margin:.35em 0 .15em}
+.msg .md-list{margin:.25em 0;padding-inline-start:1.4em}
+.msg .md-list li{margin:.15em 0}

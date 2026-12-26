@@ -8,7 +8,7 @@
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.NemoAttachments = api;
 })(typeof window !== 'undefined' ? window : null, function () {
-  const DOC_EXT = ['pdf','docx','xlsx','csv','tsv','txt','md','rtf','odt','ods','odp','pptx','epub'];
+  const DOC_EXT = ['pdf','docx','xlsx','pptx','ppsx','pptm','csv','tsv','txt','md','rtf','odt','ods','odp','epub','ppt','doc','xls','text','log','json','xml','html','htm'];
   const CODE_EXT = ['js','ts','jsx','tsx','py','java','c','cpp','h','cs','go','rs','rb','php','html','css','json','xml','yml','yaml','toml','ini','sh','bat','sql','log','env','gitignore','dockerfile'];
   const ARCHIVE_EXT = ['zip','rar','7z','tar','gz','bz2','xz'];
   const IMAGE_EXT = ['png','jpg','jpeg','gif','webp','bmp','svg','avif','heic','heif','tiff','ico'];
@@ -17,6 +17,18 @@
   function extOf(name) {
     const m = /\.([a-z0-9]+)$/i.exec(String(name || ''));
     return m ? m[1].toLowerCase() : '';
+  }
+  function sniffKind(bytes,name){
+    if(!bytes||!bytes.length)return null;const ext=extOf(name||'');
+    const head=Array.from(bytes.subarray(0,12));
+    if(head.slice(0,5).map(c=>String.fromCharCode(c)).join('')==='%PDF-')return 'document';
+    if(bytes[0]===0x89&&bytes[1]===0x50&&bytes[2]===0x4E&&bytes[3]===0x47)return 'image';
+    if(bytes[0]===0xFF&&bytes[1]===0xD8&&bytes[2]===0xFF)return 'image';
+    if(head.slice(0,4).map(c=>String.fromCharCode(c)).join('')==='RIFF'&&head.slice(8,12).map(c=>String.fromCharCode(c)).join('')==='WEBP')return 'image';
+    if(head.slice(0,3).map(c=>String.fromCharCode(c)).join('')==='GIF')return 'image';
+    if(bytes[0]===0xD0&&bytes[1]===0xCF&&bytes[2]===0x11&&bytes[3]===0xE0)return 'document';
+    if(bytes[0]===0x50&&bytes[1]===0x4B)return DOC_EXT.includes(ext)?'document':'archive';
+    return null;
   }
   function classify(file) {
     const name = String((file && file.name) || '');
@@ -75,6 +87,6 @@
     }
     return bad / n < 0.05;
   }
-  return { classify, iconFor, formatSize, listZipEntries, looksTextual, extOf,
+  return { classify, sniffKind, iconFor, formatSize, listZipEntries, looksTextual, extOf,
     DOC_EXT, CODE_EXT, ARCHIVE_EXT };
 });

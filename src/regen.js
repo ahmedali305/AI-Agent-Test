@@ -32,7 +32,7 @@
     return inter / (A.size + B.size - inter);
   }
   function isNearIdentical(a, b, threshold) {
-    return similarity(a, b) >= (threshold == null ? 0.85 : threshold);
+    return similarity(a, b) >= (threshold == null ? 0.65 : threshold);
   }
 
   /* System-prompt addendum for a regenerate pass. Language pinned by
@@ -44,8 +44,8 @@
       + 'Reply ONLY in ' + lang + ', exactly like the previous reply; '
       + 'never switch to the app interface language or any other language.';
     if (strong) {
-      s += ' The previous attempt was too similar: change the opening, the order of points, '
-        + 'and the examples/analogies, while staying correct and in ' + lang + ' only.';
+      s += ' The previous attempt was too similar: rewrite from scratch, change every sentence, the opening, the order of points, '
+        + 'and the examples/analogies, while keeping the same facts and staying in ' + lang + ' only. Do not reuse any full sentence from the previous reply.';
     }
     if (previousReply) {
       s += '\nPrevious reply (do NOT copy it):\n"""'

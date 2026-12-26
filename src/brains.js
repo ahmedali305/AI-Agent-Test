@@ -74,8 +74,7 @@
       let data;
       try { data = JSON.parse(payload); } catch (_) { return; }
       if (data.error) {
-          const err = new Error(data.error.message || 'خطأ من النموذج أثناء الرد');
-          if (!data.error.message) err.code = 'model-error';
+          const err = new Error('provider-error'); err.code='model-error'; err.providerDetail=data.error.message||null;
           throw err;
         }
       const choice = data.choices && data.choices[0];
@@ -159,7 +158,7 @@
         });
         if (!res.ok) {
           const body = res.text ? await res.text().catch(() => '') : '';
-          const err = new Error(`API ${res.status}: ${String(body).slice(0, 200)}`);
+          const err = new Error('provider-error');
           err.status = res.status;
           err.providerDetail = providerDetailFromBody(body);
           throw err;
@@ -245,15 +244,18 @@
   }
   function visionModelFor(brain) {
     if (!brain) return null;
-    if (brain.kind === 'local') {
-      return OLLAMA_VISION_RE.test(String(brain.model || '')) ? brain.model : null;
-    }
+    const model=String(brain.model||'');
+    if (brain.kind === 'local') return OLLAMA_VISION_RE.test(model) ? model : null;
     const host = hostnameOf(brain.baseUrl);
-    if (host === 'api.groq.com' || host.endsWith('.groq.com')) return null; // no Groq vision anymore
-    if (host === 'api.deepseek.com' || host === 'api.mistral.ai' || host === 'api.cerebras.ai' || host === 'api.sambanova.ai') return null; // text presets, no vision claim
-    // OpenAI (gpt-4o-mini) and Claude (Sonnet) presets are vision-capable.
+    if (host === 'api.groq.com' || host.endsWith('.groq.com')) return null;
+    if (['api.deepseek.com','api.mistral.ai','api.cerebras.ai','api.sambanova.ai'].includes(host)) return null;
     if (VISION_MODELS[host]) return VISION_MODELS[host];
-    return brain.model || null; // gemini/openai/custom: model as saved
+    const m=model.toLowerCase();
+    const knownVision=/(vision|multimodal|-vl\b|vl-|qwen.*vl|llava|moondream|bakllava|minicpm-v|phi-4-multimodal|gemini-(1\.5|2|2\.5|3)|gpt-4o|gpt-4\.1|gpt-5|o[134](?!-mini)(-|$)|claude-(3|sonnet|opus|haiku)|grok-.*vision|llama-3\.2-.*vision|llama-4-(scout|maverick)|pixtral|internvl|glm-4v|step-1v|yi-vision)/i.test(m);
+    if (knownVision) return model;
+    // Never send an image to an unknown/text model (GitHub Models
+    // text models caused "does not support image input").
+    return null;
   }
   /* Clone usable brains onto vision models, preserving user order.
      Local text brains are dropped (visionModelFor -> null) unless a
@@ -360,6 +362,7 @@
   /* Why a brain attempt failed, as a stable code the UI translates
      into the app language (never silent fallback). */
   function failureReasonCode(attempt) {
+    const detail=String((attempt&&attempt.detail)||''); if(/does not support image|image input|multimodal|vision/i.test(detail)) return 'bad-request';
     if (!attempt) return 'unknown';
     if (attempt.status === 429) return 'rate-limit';
     if (attempt.status === 401 || attempt.status === 403) return 'invalid-key';

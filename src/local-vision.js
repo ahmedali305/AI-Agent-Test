@@ -36,14 +36,31 @@
   /* Caption (English) vs request (any language): match only when a
      known subject from the request appears in the caption; unknown
      subject = null (cannot judge, never fake a verdict). */
+  const ACTIONS={jumping:['ينط','يقفز','قفز','نط','jumping','jump','leaping','saut','saltando','springt','salta','atliyor','прыгает'],running:['يجري','جري','running','run','court','corriendo','lauft','corre','kosuyor','бежит'],sleeping:['نايم','ينام','sleeping','sleep','dormant','durmiendo','schlaft','dorme','uyuyor','спит'],swimming:['يسبح','سباحه','swimming','swim','nage','nadando','schwimmt','nuota','yuzuyor','плавает'],flying:['يطير','طيران','flying','fly','vole','volando','fliegt','vola','ucuyor','летит']};
+  const OBJECTS={barrier:['حاجز','حواجز','barrier','barriers','hurdle','hurdles','obstacle','barriere','barrera','hindernis','ostacolo','engel','барьер'],ball:['كوره','كرة','ball','ballon','pelota','palla','top','мяч'],bicycle:['عجله','دراجه','bicycle','bike','velo','bicicleta','fahrrad','bicicletta','bisiklet','велосипед']};
+  const hasAny=(text,map)=>Object.entries(map).filter(([,w])=>w.some(x=>norm(text).includes(norm(x)))).map(([k])=>k);
   function captionVerdict(caption, request) {
-    const want = subjectsIn(request);
-    if (!caption || !want.length) return null;
-    const got = subjectsIn(caption);
-    const match = want.some((w) => got.includes(w));
-    return { match, want, got, caption,
-      issues: match ? '' : `expected ${want.join('/')}, caption: ${caption}`,
-      correctedPrompt: match ? '' : `${request}. The main subject must clearly be: ${want.join(' and ')}.` };
+    const want=subjectsIn(request); if(!caption||!want.length)return null;
+    const got=subjectsIn(caption), actions=hasAny(request,ACTIONS), gotActions=hasAny(caption,ACTIONS);
+    const objects=hasAny(request,OBJECTS), gotObjects=hasAny(caption,OBJECTS);
+    const extraPerson=got.some(x=>!want.includes(x)); if(/\b(not|no|never)\b|مش|لا\s/.test(norm(caption)))missingExtra(); function missingExtra(){}
+    const missing=[...want.filter(x=>!got.includes(x)),...actions.filter(x=>!gotActions.includes(x)),...objects.filter(x=>!gotObjects.includes(x))];
+    if(extraPerson)missing.push('extra subject not requested'); if(/\b(not|never)\b/.test(norm(caption)))missing.push('negated action'); const countWant=/(\b(two|2|اتنين|اثنين)\b)/.test(norm(request))?2:/(\b(three|3|تلاته|ثلاثه)\b)/.test(norm(request))?3:0; if(countWant&&!new RegExp('\\b('+countWant+'|'+['','one','two','three'][countWant]+')\\b').test(norm(caption)))missing.push('wrong count');
+    /* Strict: local caption can REJECT, but only confirms when every
+       known subject/action/object is present and no extra person. */
+    const match=missing.length===0;
+    return {match,want,got,caption,missing,
+      issues:match?'':`missing/wrong: ${missing.join(', ')}; caption: ${caption}`,
+      correctedPrompt:match?'':`${request}. Show exactly: ${want.join(' and ')}${actions.length?' '+actions.join(' and '):''}${objects.length?' with '+objects.join(' and '):''}. No extra people, no person holding the subject unless requested.`};
+  }
+  function referenceEditPrompt(descriptions, editText, operation) {
+    const refs=descriptions.map((d,i)=>`Reference ${i+1}: ${String(d).slice(0,220)}`).join(' ');
+    const rules={outfit:'Dress the person from the person reference in the exact outfit from the outfit reference; preserve the person identity, face, body proportions and pose unless asked otherwise; fit clothing naturally with correct folds, lighting and shadows.',
+      background:'Keep the main subject unchanged and replace only the background as requested, matching perspective, lighting, shadows and depth of field.',
+      pose:'Keep the same person/subject, identity, clothes and background; change only the pose as requested with anatomically correct limbs and hands.',
+      expression:'Keep the same person/subject, identity, clothes, pose and background; change only the facial expression as requested (for example a natural smile), without distorting the face.',
+      combine:'Combine the reference images exactly as requested, preserving each referenced subject/object identity and appearance; match scale, perspective, lighting and shadows.'};
+    return `Edit request: ${editText}. ${rules[operation]||rules.combine} ${refs} Photorealistic, coherent single image, no extra people or objects, no text, no watermark.`;
   }
   const STOP = new Set(['the','a','an','with','and','of','on','in','is','are','this','that','image','picture','photo','style','cartoon','anime','lego','sitting','standing','wearing','background']);
   function contentTokens(text) {
@@ -97,5 +114,5 @@
       message: messages.join(' <- ').slice(0, 400) || 'unknown vision error',
     };
   }
-  return { MODEL, subjectsIn, captionVerdict, subjectPreserved, stylePrompt, formatVisionError };
+  return { MODEL, subjectsIn, captionVerdict, subjectPreserved, stylePrompt, referenceEditPrompt, formatVisionError };
 });

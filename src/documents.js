@@ -1,6 +1,6 @@
 'use strict';
 /* Nemo AI document tools: offline, dependency-free parsers for
-   TXT / CSV / DOCX / XLSX / PDF so the user can attach a file and
+   TXT / CSV / DOCX / XLSX / PPTX / PDF / ODF / EPUB / RTF / legacy Office so the user can attach a file and
    ask questions about it without any network or npm package.
    ZIP (DOCX/XLSX) is read with a minimal central-directory reader;
    DEFLATE uses Node zlib in tests/Electron-main and the browser
@@ -23,7 +23,7 @@
   const MAX_TOTAL_UNCOMPRESSED = 100 * 1024 * 1024; // zip-bomb guard
   const MAX_TABLE_ROWS = 50000;
   const MAX_TABLE_COLS = 256;
-  const SUPPORTED_EXTENSIONS = ['txt', 'md', 'csv', 'tsv', 'docx', 'xlsx', 'pdf'];
+  const SUPPORTED_EXTENSIONS = ['txt','md','csv','tsv','docx','xlsx','pptx','ppsx','pptm','pdf','ppt','doc','xls','odt','ods','odp','rtf','epub','html','htm','json','xml'];
 
   let nodeZlib = null;
   try {
@@ -853,18 +853,139 @@
     return { kind: 'pdf', text, tables: [], pages: pages || undefined, warnings };
   }
 
+
+  /* ---------------- PPTX / ODF / EPUB / RTF / legacy Office ---------------- */
+  function xmlParagraphs(xml) {
+    const lines=[]; const re=/<(?:[A-Za-z0-9_-]+:)?p(?:\s[^>]*)?>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?p>/g; let m;
+    while((m=re.exec(xml||''))!==null){let t=richText(m[1]);if(!t)t=xmlDecode(m[1].replace(/<[^>]+>/g,' '));t=t.replace(/\s+/g,' ').trim(); if(t)lines.push(t);}
+    return lines;
+  }
+  function pptxTables(xml,tables,label){
+    const tblRe=/<(?:[A-Za-z0-9_-]+:)?tbl(?:\s[^>]*)?>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?tbl>/g; let tm;
+    while((tm=tblRe.exec(xml||''))!==null){const rows=[];const trRe=/<(?:[A-Za-z0-9_-]+:)?tr(?:\s[^>]*)?>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?tr>/g;let rm;
+      while((rm=trRe.exec(tm[1]))!==null){const cells=[];const tcRe=/<(?:[A-Za-z0-9_-]+:)?tc(?:\s[^>]*)?>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?tc>/g;let cm;
+        while((cm=tcRe.exec(rm[1]))!==null)cells.push(xmlParagraphs(cm[1]).join('\n')||richText(cm[1]).trim());
+        if(cells.some(Boolean))rows.push(cells);}
+      if(rows.length)tables.push({name:`${label} table ${tables.length+1}`,rows});}
+  }
+  async function parsePptx(bytes){
+    const entries=readZipDirectory(bytes); if(!entries.has('ppt/presentation.xml'))throw docError('unsupported','ZIP file is not a PPTX presentation');
+    const warnings=[];const tables=[];const rels=new Map();
+    const relXml=await unzipText(bytes,entries,'ppt/_rels/presentation.xml.rels');
+    if(relXml){const re=/<Relationship\b[^>]*>/g;let m;while((m=re.exec(relXml))!==null){let target=xmlAttr(m[0],'Target')||'';target=target.replace(/^\//,'');if(target&&!target.startsWith('ppt/'))target='ppt/'+target.replace(/^\.\//,'');rels.set(xmlAttr(m[0],'Id'),target);}}
+    const pres=await unzipText(bytes,entries,'ppt/presentation.xml')||'';let slidePaths=[];
+    const idRe=/<(?:[A-Za-z0-9_-]+:)?sldId\b[^>]*>/g;let m;while((m=idRe.exec(pres))!==null){const rid=(/r:id="([^"]+)"/.exec(m[0])||[])[1];const path=rels.get(rid);if(path)slidePaths.push(path);}
+    if(!slidePaths.length)slidePaths=[...entries.keys()].filter(n=>/^ppt\/slides\/slide\d+\.xml$/.test(n)).sort((a,b)=>Number(a.match(/\d+/)[0])-Number(b.match(/\d+/)[0]));
+    const sections=[];
+    for(let i=0;i<slidePaths.length;i++){
+      const xml=await unzipText(bytes,entries,slidePaths[i]);if(!xml)continue;
+      const before=tables.length;pptxTables(xml,tables,`Slide ${i+1}`);
+      let lines=xmlParagraphs(xml);
+      // Table cell paragraphs are in lines too; append structured rows once.
+      const tableText=tables.slice(before).map(t=>rowsToText(t.rows));
+      // Notes linked from slide rels, fallback same-number notesSlide.
+      let notes='';
+      const slideBase=slidePaths[i].split('/').pop();
+      const srel=await unzipText(bytes,entries,`ppt/slides/_rels/${slideBase}.rels`);
+      let notePath=null;
+      if(srel){const rr=/<Relationship\b[^>]*>/g;let rm;while((rm=rr.exec(srel))!==null){const type=xmlAttr(rm[0],'Type')||'';if(/notesSlide/.test(type)){let target=xmlAttr(rm[0],'Target')||'';notePath=target.startsWith('/')?target.slice(1):('ppt/'+target.replace(/^\.\.\//,'').replace(/^\.\//,''));}}}
+      if(!notePath){const num=(slideBase.match(/\d+/)||[])[0];if(num&&entries.has(`ppt/notesSlides/notesSlide${num}.xml`))notePath=`ppt/notesSlides/notesSlide${num}.xml`;}
+      if(notePath){const nxml=await unzipText(bytes,entries,notePath);if(nxml)notes=xmlParagraphs(nxml).filter(x=>!/^\d+$/.test(x)).join('\n');}
+      sections.push(`## Slide ${i+1}\n${lines.join('\n')}${tableText.length?'\n'+tableText.join('\n'):''}${notes?'\nNotes: '+notes:''}`.trim());
+    }
+    // SmartArt/diagram text often lives outside slides.
+    for(const name of entries.keys())if(/^ppt\/diagrams\/data\d+\.xml$/.test(name)){const xml=await unzipText(bytes,entries,name);const lines=xmlParagraphs(xml);if(lines.length)sections.push('## Diagram\n'+lines.join('\n'));}
+    const text=capText(sections.join('\n\n'),warnings);if(!text)warnings.push('no-extractable-text');
+    return {kind:'pptx',text,tables,pages:slidePaths.length,warnings};
+  }
+  async function parseOdf(bytes,ext){
+    const entries=readZipDirectory(bytes);const xml=await unzipText(bytes,entries,'content.xml');
+    if(!xml)throw docError('unsupported','ZIP file is not an OpenDocument file');
+    const warnings=[];const tables=[];
+    // Rows/cells for ODS/ODP tables, paragraphs otherwise.
+    const rowRe=/<(?:[A-Za-z0-9_-]+:)?table-row(?:\s[^>]*)?>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?table-row>/g;let rm;const rows=[];
+    while((rm=rowRe.exec(xml))!==null){const cells=[];const cellRe=/<(?:[A-Za-z0-9_-]+:)?(?:table-cell|covered-table-cell)(?:\s[^>]*)?>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?(?:table-cell|covered-table-cell)>/g;let cm;while((cm=cellRe.exec(rm[1]))!==null)cells.push(xmlParagraphs(cm[1]).join('\n'));if(cells.some(Boolean))rows.push(cells);}
+    if(rows.length)tables.push({name:'Table 1',rows});
+    const lines=xmlParagraphs(xml);const text=capText(lines.join('\n'),warnings);
+    return {kind:ext,text,tables,warnings};
+  }
+  async function parseEpub(bytes){
+    const entries=readZipDirectory(bytes);const warnings=[];const sections=[];
+    const names=[...entries.keys()].filter(n=>/\.(xhtml|html|htm)$/i.test(n)).sort();
+    for(const name of names){const raw=await unzipText(bytes,entries,name);if(!raw)continue;
+      const clean=raw.replace(/<script[\s\S]*?<\/script>/gi,' ').replace(/<style[\s\S]*?<\/style>/gi,' ')
+       .replace(/<\/(p|div|h[1-6]|li|tr)>/gi,'\n').replace(/<br\s*\/?>/gi,'\n').replace(/<[^>]+>/g,' ');
+      const text=xmlDecode(clean).replace(/[ \t]+/g,' ').replace(/\n\s*\n+/g,'\n').trim();if(text)sections.push(text);}
+    if(!sections.length)throw docError('unsupported','ZIP file is not an EPUB book');
+    return {kind:'epub',text:capText(sections.join('\n\n'),warnings),tables:[],warnings};
+  }
+  function parseRtf(bytes){
+    let src=decodeText(bytes);const warnings=[];for(let i=0;i<8;i++)src=src.replace(/\{\\(?:fonttbl|colortbl|stylesheet|info|pict|object)[\s\S]*?\}\}/g,' ');
+    src=src.replace(/\\'([0-9a-fA-F]{2})/g,(_,h)=>String.fromCharCode(parseInt(h,16)))
+      .replace(/\\u(-?\d+)\??/g,(_,n)=>String.fromCharCode(Number(n)<0?Number(n)+65536:Number(n)))
+      .replace(/\\par[d]?\b/g,'\n').replace(/\\tab\b/g,'\t').replace(/\\line\b/g,'\n')
+      .replace(/\{\\\*[^}]*\}/g,' ').replace(/\\[a-zA-Z]+-?\d* ?/g,'').replace(/[{}]/g,'');
+    return {kind:'rtf',text:capText(src,warnings),tables:[],warnings};
+  }
+  /* Legacy OLE Office (.ppt/.doc/.xls): no converter dependency is
+     bundled, so recover readable UTF-16LE/ANSI text runs locally.
+     This is honest best-effort extraction, not a full renderer. */
+  function parseLegacyOffice(bytes,ext){
+    const warnings=['legacy-office-best-effort'];const found=[];const seen=new Set();
+    const add=(raw)=>{let t=String(raw||'').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFD]/g,' ').replace(/\s+/g,' ').trim();
+      if(t.length<3)return;const letters=(t.match(/[\p{L}\p{N}]/gu)||[]).length;if(letters/t.length<0.6)return;
+      const cjk=(t.match(/[\u3400-\u9FFF\uAC00-\uD7AF]/g)||[]).length;if(cjk>Math.max(2,t.length*0.15))return;
+      if(/^(Root Entry|PowerPoint Document|Current User|SummaryInformation|DocumentSummaryInformation|Workbook|WordDocument|Calibri|Arial|Times New Roman|Slide \d+)$/i.test(t))return;
+      const key=t.toLowerCase();if(seen.has(key))return;seen.add(key);found.push(t);};
+    if(ext==='ppt'){
+      // PowerPoint binary records: header ver/inst(2)+type(2)+len(4).
+      // TextCharsAtom=4000 UTF-16LE, TextBytesAtom=4008 ANSI.
+      const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+      for(let i=0;i+8<bytes.length;i++){
+        const type=view.getUint16(i+2,true);const len=view.getUint32(i+4,true);
+        if((type!==4000&&type!==4008)||len<2||len>200000||i+8+len>bytes.length)continue;
+        const data=bytes.subarray(i+8,i+8+len);
+        const text=type===4000?new TextDecoder('utf-16le').decode(data):decodeText(data);
+        if(/[\p{L}]{2,}/u.test(text))text.split(/[\r\n\u000B]+/).forEach(add);
+        i+=7+len;
+      }
+    }
+    if(!found.length){
+      for(const offset of [0,1]){let cur='';for(let i=offset;i+1<bytes.length;i+=2){const code=bytes[i]|(bytes[i+1]<<8);
+        const ok=code===9||code===10||code===13||(code>=32&&code<0xD800)||(code>0xDFFF&&code<0xFFFE);
+        if(ok)cur+=String.fromCharCode(code);else{if(cur.length>=8&&cur.includes(' '))cur.split(/[\r\n]+/).forEach(add);cur='';}}
+        if(cur.length>=8&&cur.includes(' '))cur.split(/[\r\n]+/).forEach(add);}
+    }
+    const text=capText(found.slice(0,500).join('\n'),warnings);if(!text)warnings.push('no-extractable-text');
+    return {kind:ext,text,tables:[],warnings};
+  }
+  function isExtractionRefusal(text){
+    const s=String(text||'');
+    return /(لا يمكنني|لا أستطيع|مش قادر|غير قادر).{0,80}(استخراج|قراءة|فتح|تحويل|الملف|النص)|يرجى.{0,50}(تحويل|إرفاق).{0,50}(PDF|txt|نصي)|cannot|can't|unable to|not able to/i.test(s)
+      && /(extract|read|open|convert|file|document|presentation|powerpoint|ppt|استخراج|قراءة|تحويل|ملف|عرض)/i.test(s);
+  }
+  function localSummary(doc,lang){
+    const text=String((doc&&doc.text)||'').trim();if(!text)return '';
+    const lines=text.split(/\n+/).map(x=>x.trim()).filter(Boolean);
+    const picked=[];let used=0;for(const line of lines){if(used+line.length>3500)break;picked.push(line);used+=line.length;}
+    const head=lang==='ar'?`قرأت الملف «${doc.name||''}» محليًا، وده أهم محتواه:`:`I read “${doc.name||''}” locally. Key content:`;
+    return head+'\n\n'+picked.join('\n');
+  }
+
   /* ---------------- public API ---------------- */
   function detectKind(name, bytes) {
     const ext = extensionOf(name);
     const head = bytesToLatin1(bytes.subarray(0, 8));
     if (head.startsWith('%PDF-')) return 'pdf';
     if (bytes[0] === 0x50 && bytes[1] === 0x4B) { // PK zip container
-      if (ext === 'docx' || ext === 'xlsx') return ext;
+      if (['docx','xlsx','pptx','ppsx','pptm','odt','ods','odp','epub'].includes(ext)) return ext;
       return 'zip'; // resolved by contents in parseFile
     }
+    if (bytes[0]===0xD0&&bytes[1]===0xCF&&bytes[2]===0x11&&bytes[3]===0xE0) return ['ppt','doc','xls'].includes(ext)?ext:'ppt';
+    if (head.startsWith('{\\rtf')) return 'rtf';
     if (ext === 'csv' || ext === 'tsv') return 'csv';
     if (ext === 'txt' || ext === 'md' || ext === 'text' || ext === 'log') return 'txt';
-    if (ext === 'pdf' || ext === 'docx' || ext === 'xlsx') return ext;
+    if (SUPPORTED_EXTENSIONS.includes(ext)) return ext;
     return null;
   }
   /* parseFile({ name, arrayBuffer }) -> Promise<{
@@ -890,7 +1011,10 @@
       const entries = readZipDirectory(bytes);
       if (entries.has('word/document.xml')) kind = 'docx';
       else if (entries.has('xl/workbook.xml')) kind = 'xlsx';
-      else throw docError('unsupported', 'ZIP archive is not a DOCX/XLSX document');
+      else if (entries.has('ppt/presentation.xml')) kind = 'pptx';
+      else if (entries.has('content.xml')) kind = 'odt';
+      else if ([...entries.keys()].some(n=>/\.(xhtml|html)$/i.test(n))) kind = 'epub';
+      else throw docError('unsupported', 'ZIP archive is not a supported document');
     }
     if (kind === 'txt') {
       const warnings = [];
@@ -908,6 +1032,13 @@
     } else if (kind === 'docx') result = await parseDocx(bytes);
     else if (kind === 'xlsx') result = await parseXlsx(bytes);
     else if (kind === 'pdf') result = await parsePdf(bytes);
+    else if (['pptx','ppsx','pptm'].includes(kind)) result = await parsePptx(bytes);
+    else if (['odt','ods','odp'].includes(kind)) result = await parseOdf(bytes,kind);
+    else if (kind === 'epub') result = await parseEpub(bytes);
+    else if (kind === 'rtf') result = parseRtf(bytes);
+    else if (['ppt','doc','xls'].includes(kind)) result = parseLegacyOffice(bytes,kind);
+    else if (['html','htm'].includes(kind)) { const warnings=[]; const clean=decodeText(bytes).replace(/<script[\s\S]*?<\/script>/gi,' ').replace(/<style[\s\S]*?<\/style>/gi,' ').replace(/<\/(p|div|h[1-6]|li|tr)>/gi,'\n').replace(/<[^>]+>/g,' '); result={kind,text:capText(xmlDecode(clean),warnings),tables:[],warnings}; }
+    else if (['json','xml'].includes(kind)) { const warnings=[]; result={kind,text:capText(decodeText(bytes),warnings),tables:[],warnings}; }
     else {
       throw docError('unsupported',
         `Unsupported file type. Supported: ${SUPPORTED_EXTENSIONS.join(', ')}`);
@@ -1012,6 +1143,7 @@
       ? `Question: ${question}`
       : 'Task: Summarize this document clearly, keeping its key facts, names, and numbers.';
     return [
+      'The attached file was ALREADY extracted locally by Nemo; the excerpts below are its real content. Never claim you cannot read/open/extract it and never ask the user to convert it to PDF/TXT.',
       'Answer using ONLY the document excerpts below. Do not use outside knowledge.',
       'Answer in the same language as the question.',
       'Cite the chunk numbers you used like [Chunk 2].',
@@ -1027,7 +1159,7 @@
   }
 
   return {
-    parseFile, chunkText, buildQAPrompt, detectKind, parseCsv,
+    parseFile, chunkText, buildQAPrompt, detectKind, parseCsv, isExtractionRefusal, localSummary,
     SUPPORTED_EXTENSIONS, MAX_FILE_BYTES, MAX_TEXT_CHARS,
   };
 });

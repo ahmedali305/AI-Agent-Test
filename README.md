@@ -1,12 +1,12 @@
 # Nemo AI — مساعدك الشخصي العائم
 
-## Download Nemo AI v1.1.3
+## Download Nemo AI v1.1.4
 
 Download the ready app from **GitHub Releases** — no Terminal and no npm for normal users:
 
 https://github.com/ahmedali305/AI-Agent-Test/releases
 
-- **Windows:** download `Nemo-AI-Setup-1.1.3-x64.exe`, run it, then open **Nemo AI**.
+- **Windows:** download `Nemo-AI-Setup-1.1.4-x64.exe`, run it, then open **Nemo AI**.
 - **macOS:** download the `.dmg`, open it, and drag Nemo AI to Applications.
 - **Linux:** download the `.AppImage`, make it executable, and run it.
 - **Web/mobile:** open https://ahmedali305.github.io/AI-Agent-Test/ after GitHub Pages is enabled for this repository (workflow included), install it from the browser, then import a key-free sync bundle exported from the desktop app. The PWA is a viewer/search/sync companion, not a full chat and it has no API-key entry.
@@ -45,8 +45,12 @@ npm test
 npm start
 ```
 
-Release process and legal/name/icon gates: see `RELEASE_CHECKLIST.md` and `RELEASE_NOTES_v1.1.3.md`.
+Release process and legal/name/icon gates: see `RELEASE_CHECKLIST.md` and `RELEASE_NOTES_v1.1.4.md`.
 
+
+## v1.1.4 — Attachments, vision and regenerate fixes
+
+PDF, Word, Excel, PowerPoint (PPTX and legacy PPT), text, CSV, OpenDocument, RTF, EPUB, HTML and code files are extracted locally before answering; PNG/JPG/WebP and other images go only to vision-capable models, with description verification. Raw provider errors are hidden behind friendly Arabic/English notes, Markdown bold/headings/lists render correctly in Arabic, and Regenerate enforces different wording with similarity retries. See `RELEASE_NOTES_v1.1.4.md`.
 
 ## v1.1.3 — GitHub Actions CRLF hotfix (cumulative on v1.1.1)
 
@@ -55,7 +59,7 @@ The v1.1.1 release build failed in GitHub Actions at `npm test`
 endings while Windows checkouts use CRLF. Tests now normalize CRLF and
 `.gitattributes` pins LF checkout; delete-all behavior itself was
 already correct and is re-verified live. See
-`RELEASE_NOTES_v1.1.3.md`.
+`RELEASE_NOTES_v1.1.4.md`.
 
 ## v1.1.1 — Frontier-gap build (cumulative on v1.0.0)
 

@@ -150,7 +150,7 @@
     return null;
   }
   const VIDEO_NOUN = /(فيديو|مقطع|\bvideo\b|\bclip\b|\bfilm\b|видео|動画|ビデオ|视频|影片|동영상|비디오|\bvid[ée]o\b)/i;
-  const GEN_VERBS = /(انشي|اعمل|اصنع|ولد|صمم|هات|جيب|\bcreate\b|\bgenerate\b|\bmake\b|\bproduce\b|\bcree\b|\bgener[ae]\b|\bhaz\b|\berstelle\b|\bgeneriere\b|\bcrea\b|olustur|\bciz\b|создай|сгенерируй|сделай|作って|生成|制作|만들어|생성|\bcria\b|\bgera\b|\bmaak\b|\bbuat\b|बनाओ)/i;
+  const GEN_VERBS = /(انشي|اعمل|اصنع|ولد|صمم|هات|جيب|\bcreate\b|\bcreated\b|\bgenerate\b|\bgenerated\b|\bmake\b|\bmade\b|\bproduce\b|\bproduced\b|\bcree\b|\bgener[ae]\b|\bhaz\b|\berstelle\b|\bgeneriere\b|\bcrea\b|olustur|\bciz\b|создай|сгенерируй|сделай|作って|生成|制作|만들어|생성|\bcria\b|\bgera\b|\bmaak\b|\bbuat\b|बनाओ)/i;
 
   /* Fuzzy create verbs (v0.6.2, Ahmed live voice typo: «تعرف تنشق
      لي في فيديو كلبي بيمشي... خمس ثواني» got a text reply, no
@@ -165,7 +165,7 @@
     'design', 'render', 'produce', 'cree', 'genere', 'dessine',
     'crea', 'genera', 'dibuja', 'erstelle', 'generiere', 'zeichne',
     'disegna', 'olustur', 'cria', 'desenha', 'gera', 'maak', 'teken',
-    'buat', 'создай', 'сгенерируй', 'сделай', 'нарисуй',
+    'buat', 'made','created','creating','generated','generating','drew','drawing','painted','designed','rendered','produced','fais','fait','fabrique','haz','hecho','disena','mach','mache','gemacht','male','fai','fatto','yap','yapti','faz','feito','gemaakt','dibuat','banao','banaya','بساز','درست','צור','צייר','φτιαξε','zrob','stworz','створи','tao','lam','ทำ','สร้าง', 'создай', 'сгенерируй', 'сделай', 'нарисуй',
   ];
   function editDistance1(a, b) {
     if (a === b) return true;

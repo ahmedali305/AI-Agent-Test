@@ -39,12 +39,12 @@ assert.match(read('main.js'), /whisperReady\.has\('partial'\)/);
 // during move, clamp, click threshold preserved.
 const main = read('main.js');
 assert.match(main, /getCursorScreenPoint\(\)/);
-assert.match(main, /grabDX = Math\.min\(Math\.max\(cursor\.x - b\.x/);
+assert.match(main, /grabDX = Math\.min\(Math\.max\(rawDX/);
 assert.match(main, /c\.x - orbDrag\.grabDX/);
 const moveBlock = main.slice(main.indexOf("ipcMain.on('window-drag-move'"), main.indexOf("ipcMain.handle('window-drag-end'"));
 assert.ok(!moveBlock.includes('setSize'), 'no resize during drag move');
 assert.match(app, /Math\.hypot\(\(e\.screenX \|\| e\.clientX\) - startX/);
-assert.match(app, /dragStart\(\)/);
+assert.match(app, /dragStart\(\{ grabDX, grabDY \}\)/);
 assert.match(read('preload.js'), /dragMove/);
 
 console.log('v111-fixes: all assertions passed');

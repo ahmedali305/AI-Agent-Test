@@ -5,7 +5,7 @@ const path = require('path');
 const Safety = require('../src/safety-actions.js');
 const root = path.join(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-assert.ok(['1.1.0','1.1.1','1.1.2','1.1.3'].includes(pkg.version));
+assert.ok(['1.1.0','1.1.1','1.1.2','1.1.3','1.1.4'].includes(pkg.version));
 
 const html = fs.readFileSync(path.join(root, 'src/index.html'), 'utf8');
 for (const mod of ['task-engine.js', 'connectors.js', 'memory-v2.js', 'safety-actions.js', 'media-verify.js'])

@@ -45,7 +45,7 @@
      verb (any language) in one message -> generation, never a
      text refusal. Questions (how/comment/como...) excluded. */
   const IMAGE_NOUN = /(صوره|وره|سوره|صورا|رسمه|لوحه|\bimage\b|\bpicture\b|\bphoto\b|\bdrawing\b|\billustration\b|\bdessin\b|\bimagen\b|\bdibujo\b|\bbild\b|\bzeichnung\b|\bimmagine\b|\bdisegno\b|\bresim\b|\bgoruntu\b|картинк|изображени|рисунок|画像|絵|图片|图像|이미지|그림|\bimagem\b|\bafbeelding\b|\bgambar\b|तस्वीर|छवि)/i;
-  const IMPERATIVE = /(انشي|اعمل|ارسم|صمم|ولد|هات|اصنع|جيب|\bdraw\b|\bcreate\b|\bgenerate\b|\bmake\b|\bpaint\b|\brender\b|\bdesign\b|\bdessine\b|\bcree\b|\bgenere\b|\bfais\b|\bdibuja\b|\bcrea\b|\bgenera\b|\bhaz\b|\bzeichne\b|\berstelle\b|\bgeneriere\b|\bmale\b|\bdisegna\b|\bfai\b|olustur|\bciz\b|нарисуй|создай|сгенерируй|描いて|作って|生成|画|绘制|그려|만들어|생성|\bcria\b|\bdesenha\b|\bgera\b|\bmaak\b|\bteken\b|\bbuat\b|बनाओ)/i;
+  const IMPERATIVE = /(انشي|اعمل|ارسم|صمم|ولد|هات|اصنع|جيب|\bdraw\b|\bcreate\b|\bcreated\b|\bgenerate\b|\bgenerated\b|\bmake\b|\bmade\b|\bpaint\b|\brender\b|\bdesign\b|\bdessine\b|\bcree\b|\bgenere\b|\bfais\b|\bdibuja\b|\bcrea\b|\bgenera\b|\bhaz\b|\bzeichne\b|\berstelle\b|\bgeneriere\b|\bmale\b|\bdisegna\b|\bfai\b|olustur|\bciz\b|нарисуй|создай|сгенерируй|描いて|作って|生成|画|绘制|그려|만들어|생성|\bcria\b|\bdesenha\b|\bgera\b|\bmaak\b|\bteken\b|\bbuat\b|बनाओ)/i;
 
   /* Fuzzy create verbs (v0.6.2, Ahmed live voice typo: «تعرف تنشق
      لي في فيديو كلبي بيمشي... خمس ثواني» got a text reply, no
@@ -60,7 +60,7 @@
     'design', 'render', 'produce', 'cree', 'genere', 'dessine',
     'crea', 'genera', 'dibuja', 'erstelle', 'generiere', 'zeichne',
     'disegna', 'olustur', 'cria', 'desenha', 'gera', 'maak', 'teken',
-    'buat', 'создай', 'сгенерируй', 'сделай', 'нарисуй',
+    'buat', 'made','created','creating','generated','generating','drew','drawing','painted','designed','rendered','produced','fais','fait','fabrique','haz','hecho','disena','mach','mache','gemacht','male','fai','fatto','yap','yapti','faz','feito','gemaakt','dibuat','banao','banaya','بساز','درست','צור','צייר','φτιαξε','zrob','stworz','створи','tao','lam','ทำ','สร้าง', 'создай', 'сгенерируй', 'сделай', 'нарисуй',
   ];
   function editDistance1(a, b) {
     if (a === b) return true;
@@ -254,6 +254,12 @@
     if (!howTo && WEBSEARCH_PATTERNS.some((r) => r.test(s))) {
       return { type: 'websearch', query: extractWebQuery(orig) };
     }
+    const refOp = /(لبس|يلبس|تلبس|هدوم|ملابس|outfit|dress (?:him|her|them|the person)|wear|vetir|vestir|anziehen|vestire|giydir|одень)/i.test(s) ? 'outfit'
+      : /(ابتسام|يبتسم|تبتسم|ابتسم|ضحك|smile|smiling|sourire|sonrie|sonrisa|lacheln|sorriso|gulumse|улыб)/i.test(s) ? 'expression'
+      : /(وضعيه|وضعية|pose|posture|posa|durus|поза)/i.test(s) && /(غير|بدل|change|make|خلي|haz|mach|cambia)/i.test(s) ? 'pose' : /(غير|بدل|خلي|change|make)[^.]{0,20}(وضعيته|وضعيتها|يقعد|تقعد|يقف|تقف|sit|sitting|stand|standing)/i.test(s) ? 'pose'
+      : /(غير|بدل|خلي|change|replace|swap|make|cambia|changez|andere|degistir|замени)[^.]{0,30}(خلفيه|background|fond|fondo|hintergrund|sfondo|arka plan|фон)/i.test(s) ? 'background'
+      : (opts.imageCount > 1 && /(ادمج|ركب|حط|combine|merge|put|place|ensemble|juntos|zusammen|insieme|birlestir|объедини)/i.test(s)) ? 'combine' : null;
+    if (refOp && (hasImage || opts.imageCount > 0)) return { type: 'edit', prompt: orig, operation: refOp, reference: true };
     if (/(شيل|ازيل|ازل|احذف|remove|delete)[^.]{0,25}(خلفيه|background|bg\b)/i.test(s)
         || /(خلفيه|background)[^.]{0,15}(شفافه|transparent)/i.test(s)) return { type: 'bgremove' };
     if (/((استخرج|طلع|طلع|ايه|ايه).{0,20}(الوان|الوان).{0,15}(الصوره|الصوره)|color palette|dominant colors|palette of)/i.test(s)) return { type: 'palette' };
@@ -321,7 +327,7 @@
        subject with no image noun = generate an image of it
        (dog and cat together). Tech/text creations excluded so
        «create a function/account/website» stays with the brain. */
-    let bare = s.match(/^(?:create|make|draw|paint|generate|render|design|show(?:\s+me)?)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?(.+)$/i);
+    let bare = s.match(/^(?:create|make|made|draw|drew|paint|generate|render|design|produce|show(?:\s+me)?|fais|haz|mach|fai|faz|yap)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?(.+)$/i);
     if (!bare) {
       const fuzzyBare = s.match(/^(\S+)\s+(?:لي\s+|me\s+)?(?:a\s+|an\s+|the\s+)?(.+)$/i);
       /* typoOnly: exact Arabic verbs keep old behavior («اعمل حساب»
@@ -346,9 +352,9 @@
   function verifyPrompt(request, replyLanguageName) {
     return 'You are verifying an AI-generated image before it is sent to the user. '
       + `The user asked for: "${request}". Look at the image carefully. `
-      + 'Check: correct main subject, no garbled/illegible text, no extra limbs/faces/fingers, '
+      + 'STRICT checklist — match=true ONLY if EVERY item passes: (1) every requested subject/object is present, (2) the requested action/pose is actually happening (e.g. jumping means airborne over the barrier, not standing or being held), (3) requested setting/objects present, (4) NO extra person/animal/object that was not requested, (5) correct counts, (6) no garbled text, extra limbs/faces/fingers or broken anatomy. If any item fails or you are unsure, match=false. '
       + 'nothing obviously broken. Reply ONLY with JSON: '
-      + '{"match": true or false, "issues": "short description or empty", '
+      + '{"match": true or false, "checks":{"subjects":true,"action":true,"objects":true,"noExtra":true,"anatomy":true}, "issues": "short description or empty", '
       + '"correctedPrompt": "improved English generation prompt if match is false, else empty"}. '
       + 'Write "issues" in ' + (replyLanguageName || 'the user language') + ' (it is shown to the user); correctedPrompt stays English.';
   }
@@ -358,13 +364,11 @@
     if (m) {
       try {
         const j = JSON.parse(m[0]);
-        return { match: !!j.match, issues: String(j.issues || ''),
+        const checks=j.checks&&typeof j.checks==='object'?Object.values(j.checks):[]; return { match: !!j.match && checks.length>=5 && checks.every(v=>v===true), issues: String(j.issues || ''),
           correctedPrompt: String(j.correctedPrompt || '') };
       } catch (_) {}
     }
-    if (/\bmatch\b[^a-z]{0,4}true/i.test(s) || /^\s*(yes|نعم|مطابق)/i.test(s)) {
-      return { match: true, issues: '', correctedPrompt: '' };
-    }
+    /* Loose yes/match text is NOT verification — inconclusive. */
     return null; // unparseable = verification inconclusive
   }
   const SOCIAL_PRESETS = {
