@@ -1437,14 +1437,123 @@ ipcMain.handle('save-image', async (_e, payload = {}) => {
   return { ok: true, filename: path.basename(filePath) };
 });
 
-/* v0.9.0 Agent OS: GitHub update check + approved device control. */
+/* v1.0.0 full GitHub Releases update flow.
+   Packaged builds use electron-updater when present (NSIS/AppImage/DMG
+   metadata from GitHub Releases). Source/dev builds and any updater
+   failure fall back to selecting the exact platform asset from the
+   latest Release, downloading it into this device's userData folder
+   with progress, verifying its size, and opening the installer only
+   after the user presses Install. Nothing is downloaded or installed
+   silently without that explicit action. */
+let lastUpdate = null;
+let downloadedUpdatePath = '';
+let autoUpdateDownloaded = false;
+let autoUpdater = null;
+function updateEvent(payload) {
+  try { if (win && !win.isDestroyed()) win.webContents.send('update-event', payload); } catch (_) {}
+}
+function loadAutoUpdater() {
+  if (autoUpdater !== null) return autoUpdater;
+  try {
+    if (!app.isPackaged) { autoUpdater = false; return autoUpdater; }
+    autoUpdater = require('electron-updater').autoUpdater;
+    autoUpdater.autoDownload = false;
+    autoUpdater.autoInstallOnAppQuit = false;
+    autoUpdater.on('download-progress', (p) => updateEvent({ type: 'progress', percent: Math.round(p.percent || 0), transferred: p.transferred || 0, total: p.total || 0 }));
+    autoUpdater.on('update-downloaded', (info) => { autoUpdateDownloaded = true; updateEvent({ type: 'downloaded', version: info && info.version, auto: true }); });
+    autoUpdater.on('error', (e) => updateEvent({ type: 'error', error: String((e && e.message) || e) }));
+  } catch (_) { autoUpdater = false; }
+  return autoUpdater;
+}
+async function fetchLatestRelease() {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 10000);
+  try {
+    const res = await fetch('https://api.github.com/repos/ahmedali305/AI-Agent-Test/releases/latest', {
+      signal: ctl.signal,
+      headers: { 'User-Agent': 'Nemo-AI', 'Accept': 'application/vnd.github+json' },
+    });
+    if (res.status === 404) return { noRelease: true };
+    if (!res.ok) throw new Error('GitHub ' + res.status);
+    const rel = await res.json();
+    if (rel.html_url && !String(rel.html_url).startsWith('https://github.com/ahmedali305/AI-Agent-Test/')) {
+      rel.html_url = 'https://github.com/ahmedali305/AI-Agent-Test/releases';
+    }
+    // Only ever download assets hosted by GitHub for this repository.
+    rel.assets = (rel.assets || []).filter((a) => String(a.browser_download_url || '')
+      .startsWith('https://github.com/ahmedali305/AI-Agent-Test/releases/download/'));
+    return { rel };
+  } finally { clearTimeout(timer); }
+}
 ipcMain.handle('check-update', async () => {
   try {
-    const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),8000);let res;res=await fetch('https://api.github.com/repos/ahmedali305/AI-Agent-Test/releases/latest',{signal:ctl.signal,headers:{'User-Agent':'Nemo-AI','Accept':'application/vnd.github+json'}});
-    if (res.status === 404) return { ok:true, current:app.getVersion(), latest:app.getVersion(), updateAvailable:false, noRelease:true };
-    if (!res.ok) return { ok:false, error:'GitHub '+res.status };
-    let rel;try{rel=await res.json();}finally{clearTimeout(timer);}if(rel.html_url&&!String(rel.html_url).startsWith('https://github.com/ahmedali305/AI-Agent-Test/'))rel.html_url='https://github.com/ahmedali305/AI-Agent-Test/releases';return AgentOS.updateFromRelease(app.getVersion(),rel);
-  } catch(e){ try{clearTimeout(timer);}catch(_){} return { ok:false, error:String(e.message||e) }; }
+    const { rel, noRelease } = await fetchLatestRelease();
+    if (noRelease) return { ok: true, current: app.getVersion(), latest: app.getVersion(), updateAvailable: false, noRelease: true };
+    const info = AgentOS.updateFromRelease(app.getVersion(), rel);
+    info.asset = AgentOS.selectUpdateAsset(info.assets, process.platform, process.arch);
+    info.canAutoUpdate = !!loadAutoUpdater();
+    info.packaged = app.isPackaged;
+    lastUpdate = info;
+    downloadedUpdatePath = ''; autoUpdateDownloaded = false;
+    return info;
+  } catch (e) { return { ok: false, error: String(e.message || e) }; }
+});
+ipcMain.handle('download-update', async () => {
+  try {
+    if (!lastUpdate || !lastUpdate.updateAvailable) return { ok: false, error: 'no-update-checked' };
+    const updater = loadAutoUpdater();
+    if (updater) {
+      try {
+        await updater.checkForUpdates();
+        await updater.downloadUpdate();
+        autoUpdateDownloaded = true;
+        return { ok: true, auto: true, version: lastUpdate.latest };
+      } catch (e) {
+        // Unsigned macOS / metadata problems must not dead-end the user:
+        // fall through to the exact GitHub asset download below.
+        updateEvent({ type: 'fallback', error: String(e.message || e) });
+      }
+    }
+    const asset = lastUpdate.asset;
+    if (!asset || !asset.url) return { ok: false, error: 'no-platform-asset' };
+    const dir = path.join(app.getPath('userData'), 'updates');
+    fs.mkdirSync(dir, { recursive: true });
+    const safeName = path.basename(asset.name).replace(/[^A-Za-z0-9._-]/g, '_');
+    const dest = path.join(dir, safeName);
+    const part = dest + '.part';
+    const res = await fetch(asset.url, { headers: { 'User-Agent': 'Nemo-AI' } });
+    if (!res.ok || !res.body) return { ok: false, error: 'GitHub ' + res.status };
+    const total = Number(asset.size || res.headers.get('content-length') || 0);
+    let transferred = 0; let lastPct = -1;
+    const out = fs.createWriteStream(part);
+    try {
+      for await (const chunk of res.body) {
+        transferred += chunk.length;
+        if (!out.write(chunk)) await new Promise((r) => out.once('drain', r));
+        const percent = total ? Math.min(100, Math.round(transferred * 100 / total)) : 0;
+        if (percent !== lastPct) { lastPct = percent; updateEvent({ type: 'progress', percent, transferred, total }); }
+      }
+      await new Promise((resolve, reject) => { out.end(resolve); out.on('error', reject); });
+    } catch (e) {
+      try { out.destroy(); fs.rmSync(part, { force: true }); } catch (_) {}
+      throw e;
+    }
+    const size = fs.statSync(part).size;
+    if (total && size !== total) { fs.rmSync(part, { force: true }); return { ok: false, error: 'size-mismatch' }; }
+    fs.renameSync(part, dest);
+    downloadedUpdatePath = dest;
+    updateEvent({ type: 'downloaded', version: lastUpdate.latest, auto: false, path: dest });
+    return { ok: true, auto: false, version: lastUpdate.latest, path: dest, size };
+  } catch (e) { updateEvent({ type: 'error', error: String(e.message || e) }); return { ok: false, error: String(e.message || e) }; }
+});
+ipcMain.handle('install-update', async () => {
+  try {
+    const updater = loadAutoUpdater();
+    if (updater && app.isPackaged && autoUpdateDownloaded) { setImmediate(() => updater.quitAndInstall(false, true)); return { ok: true, auto: true }; }
+    if (!downloadedUpdatePath || !fs.existsSync(downloadedUpdatePath)) return { ok: false, error: 'not-downloaded' };
+    const err = await shell.openPath(downloadedUpdatePath);
+    return err ? { ok: false, error: err } : { ok: true, auto: false, path: downloadedUpdatePath };
+  } catch (e) { return { ok: false, error: String(e.message || e) }; }
 });
 ipcMain.handle('notify', (_e,p={})=>{ try{ if(Notification.isSupported()) new Notification({title:String(p.title||'Nemo AI').slice(0,80),body:String(p.body||'').slice(0,240)}).show(); return {ok:true}; }catch(e){return{ok:false,error:String(e.message||e)};} });
 async function approveDevice(detail){

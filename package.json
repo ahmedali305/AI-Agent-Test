@@ -9,12 +9,12 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder",
-    "test": "node tests/brains.test.js && node tests/chats.test.js && node tests/search.test.js && node tests/library.test.js && node tests/code-agent.test.js && node tests/voice.test.js && node tests/local-whisper.test.js && node tests/identity.test.js && node tests/images.test.js && node tests/i18n.test.js && node tests/imagegen.test.js && node tests/langdetect.test.js && node tests/video.test.js && node tests/clipboard.test.js && node tests/regen.test.js && node tests/intent.test.js && node tests/veo.test.js && node tests/tts.test.js && node tests/documents.test.js && node tests/reminders.test.js && node tests/local-vision.test.js && node tests/attachments.test.js && node tests/experts.test.js && node tests/filemaker.test.js && node tests/encyclopedia.test.js && node tests/simulations.test.js && node tests/retest072.test.js && node tests/work-panel.test.js && node tests/browser-terminal.test.js && node tests/universal-code.test.js && node tests/reply-actions.test.js && node tests/sidebar-settings.test.js && node tests/settings-exit.test.js && node tests/composer-after-delete.test.js && node tests/thinking.test.js && node tests/agent-os.test.js && node tests/device-health.test.js && node tests/egypt-curricula.test.js && node tests/math-physics.test.js && node tests/database-cv.test.js && node tests/accountant.test.js && node tests/disk-cleanup-relevance.test.js",
+    "test": "node tests/brains.test.js && node tests/chats.test.js && node tests/search.test.js && node tests/library.test.js && node tests/code-agent.test.js && node tests/voice.test.js && node tests/local-whisper.test.js && node tests/identity.test.js && node tests/images.test.js && node tests/i18n.test.js && node tests/imagegen.test.js && node tests/langdetect.test.js && node tests/video.test.js && node tests/clipboard.test.js && node tests/regen.test.js && node tests/intent.test.js && node tests/veo.test.js && node tests/tts.test.js && node tests/documents.test.js && node tests/reminders.test.js && node tests/local-vision.test.js && node tests/attachments.test.js && node tests/experts.test.js && node tests/filemaker.test.js && node tests/encyclopedia.test.js && node tests/simulations.test.js && node tests/retest072.test.js && node tests/work-panel.test.js && node tests/browser-terminal.test.js && node tests/universal-code.test.js && node tests/reply-actions.test.js && node tests/sidebar-settings.test.js && node tests/settings-exit.test.js && node tests/composer-after-delete.test.js && node tests/thinking.test.js && node tests/agent-os.test.js && node tests/device-health.test.js && node tests/egypt-curricula.test.js && node tests/math-physics.test.js && node tests/database-cv.test.js && node tests/accountant.test.js && node tests/disk-cleanup-relevance.test.js && node tests/release-v100.test.js && node tests/v110-modules.test.js && node tests/release-v110.test.js",
     "dist:win": "electron-builder --win nsis",
     "dist:linux": "electron-builder --linux AppImage",
     "pack": "electron-builder --dir"
   },
-  "version": "0.9.3",
+  "version": "1.1.0",
   "author": "Ahmed Ali",
   "license": "MIT",
   "build": {
@@ -32,18 +32,20 @@
     "win": {
       "target": "nsis",
       "icon": "src/assets/icon.png",
-      "artifactName": "Nemo-AI-Setup-${version}.${ext}",
+      "artifactName": "Nemo-AI-Setup-${version}-${arch}.${ext}",
       "signAndEditExecutable": false
     },
     "mac": {
       "target": "dmg",
       "icon": "src/assets/icon.png",
-      "category": "public.app-category.productivity"
+      "category": "public.app-category.productivity",
+      "artifactName": "Nemo-AI-${version}-${arch}.${ext}"
     },
     "linux": {
       "target": "AppImage",
       "icon": "src/assets/icon.png",
-      "category": "Utility"
+      "category": "Utility",
+      "artifactName": "Nemo-AI-${version}-${arch}.${ext}"
     },
     "asarUnpack": [
       "node_modules/onnxruntime-node/**",
@@ -70,6 +72,7 @@
     }
   },
   "dependencies": {
-    "@huggingface/transformers": "4.3.2"
+    "@huggingface/transformers": "4.3.2",
+    "electron-updater": "^6.3.9"
   }
 }

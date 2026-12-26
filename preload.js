@@ -37,6 +37,13 @@ contextBridge.exposeInMainWorld('desktop', {
   projectWrite: (payload) => ipcRenderer.invoke('project-write', payload),
   projectApproveRun: (payload) => ipcRenderer.invoke('project-approve-run', payload),
   checkUpdate: () => ipcRenderer.invoke('check-update'),
+  downloadUpdate: () => ipcRenderer.invoke('download-update'),
+  installUpdate: () => ipcRenderer.invoke('install-update'),
+  onUpdateEvent: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('update-event', listener);
+    return () => ipcRenderer.removeListener('update-event', listener);
+  },
   deviceAction: (payload) => ipcRenderer.invoke('device-action', payload),
   notify: (payload) => ipcRenderer.invoke('notify', payload),
   runShell: (payload) => ipcRenderer.invoke('run-shell', payload),

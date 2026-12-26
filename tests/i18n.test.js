@@ -150,9 +150,9 @@ assert.ok(css.includes('inset-inline-end') && css.includes('border-inline-end'),
   'logical properties drive mirroring');
 pass('wiring: data-i18n coverage, immediate apply, logical-CSS mirroring');
 
-/* Settings redesign: 5 grouped cards, scrollable body, sticky save. */
-assert.strictEqual((html.match(/data-settings-section=/g) || []).length, 5, 'five settings sections');
-  assert.strictEqual((html.match(/data-settings-tab=/g) || []).length, 5, 'five settings tabs (v0.4.9)');
+/* Settings: 6 grouped cards (v1.1 connectors), scrollable body, sticky save. */
+assert.strictEqual((html.match(/data-settings-section=/g) || []).length, 6, 'six settings sections');
+  assert.strictEqual((html.match(/data-settings-tab=/g) || []).length, 6, 'six settings tabs (v1.1)');
   assert.ok(app.includes('showSettingsSection'), 'settings tab switching wired');
   for (const key of ['listeningWriting', 'partialDownloading', 'visionNoModel', 'visionFailed', 'fallbackReason']) {
     assert.ok(I18n.t('ar', key) !== key && I18n.t('ko', key) !== key, `${key} translated`);

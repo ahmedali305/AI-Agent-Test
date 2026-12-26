@@ -1269,3 +1269,131 @@ body.nemo-working .identity p,body.nemo-working .net-status{opacity:0}
 .curr-sources{display:flex;flex-wrap:wrap;gap:6px;padding:0 10px 8px}
 .curr-results{overflow-y:auto;padding:0 10px 14px;display:flex;flex-direction:column;gap:6px}
 .curr-row{padding:8px 11px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);line-height:1.5}
+
+/* ===== v1.1.0 visual fixes (review 8.1 defects) =====
+   Emoji tab/card icons rendered as white tofu boxes on systems
+   without a color-emoji font; they are inline SVG now. Settings
+   tabs were five cramped columns with wrapping labels: a 3x2 grid
+   with icon+label rows. The composer no longer shows under the
+   open settings panel. Header status is one compact line. */
+.settings-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.settings-tab { flex-direction: row; gap: 6px; padding: 9px 4px; font-size: 11.5px; min-height: 42px; white-space: nowrap; }
+.settings-tab .tab-icon { display: inline-flex; flex: none; filter: none; opacity: .9; }
+.settings-tab .tab-icon svg { width: 17px; height: 17px; }
+.settings-card-title .card-icon svg { width: 20px; height: 20px; }
+.settings-card[data-settings-section="connectors"] .card-icon { background: rgba(45,212,191,.14); border-color: rgba(45,212,191,.45); }
+body.settings-open .composer, body.settings-open .attach-chips,
+body.settings-open .mic-status, body.settings-open .image-preview { display: none !important; }
+.header .identity p { margin: 0; }
+.net-status { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; }
+.paperclip-icon { display: inline-flex; }
+.paperclip-icon svg { width: 18px; height: 18px; }
+:focus-visible { outline: 2px solid rgba(124,108,255,.9); outline-offset: 2px; }
+/* Connectors + memory v2 */
+.connectors-list { display: flex; flex-direction: column; gap: 8px; }
+.connector-row { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px;
+  background: rgba(255,255,255,.03); font-size: 12.5px; line-height: 1.5; }
+.connector-row .connector-state { flex: none; font-size: 11px; font-weight: 800; color: var(--muted); }
+.connector-row.on .connector-state { color: #2ee06f; }
+.connector-row.needs-account { opacity: .62; }
+.connector-toggle { flex: none; width: 44px; height: 26px; border-radius: 999px; border: 1px solid var(--border);
+  background: rgba(255,255,255,.06); position: relative; cursor: pointer; padding: 0; }
+.connector-toggle::after { content: ""; position: absolute; top: 2px; inset-inline-start: 3px;
+  width: 20px; height: 20px; border-radius: 50%; background: #8b90a7; transition: transform .18s ease, background .18s ease; }
+.connector-toggle[aria-checked="true"] { background: rgba(45,212,191,.35); }
+.connector-toggle[aria-checked="true"]::after { transform: translateX(-17px); background: #2dd4bf; }
+[dir="ltr"] .connector-toggle[aria-checked="true"]::after { transform: translateX(17px); }
+.connector-toggle:disabled { cursor: not-allowed; opacity: .5; }
+.rss-row { display: flex; gap: 8px; align-items: stretch; }
+.rss-row input { flex: 1; min-width: 0; }
+.rss-row .secondary-btn { flex: none; }
+/* Plan → execute → verify card */
+.plan-card { align-self: stretch; margin: 4px 2px 10px; padding: 13px 14px;
+  border: 1px solid rgba(124,108,255,.45); border-radius: 16px;
+  background: linear-gradient(165deg, rgba(101,88,232,.16), rgba(45,212,191,.07)); }
+.plan-card-title { font-weight: 800; font-size: 13.5px; margin: 0 0 9px; display: flex; gap: 8px; align-items: center; }
+.plan-step { display: flex; gap: 9px; align-items: flex-start; padding: 5px 0; font-size: 12.5px; color: var(--muted); line-height: 1.55; }
+.plan-step .plan-mark { flex: none; width: 20px; height: 20px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800;
+  border: 1px solid var(--border); background: rgba(255,255,255,.05); }
+.plan-step.active { color: var(--text); font-weight: 700; }
+.plan-step.active .plan-mark { border-color: var(--accent); color: #fff; background: var(--accent);
+  animation: plan-pulse 1.2s ease-in-out infinite; }
+.plan-step.done { color: var(--text); }
+.plan-step.done .plan-mark { background: rgba(46,224,111,.2); border-color: rgba(46,224,111,.6); color: #2ee06f; }
+.plan-step.failed { color: #ff8a8e; }
+.plan-step.failed .plan-mark { background: rgba(229,72,77,.2); border-color: rgba(229,72,77,.6); color: #ff8a8e; }
+@keyframes plan-pulse { 50% { transform: scale(1.14); } }
+@media (prefers-reduced-motion: reduce) { .plan-step.active .plan-mark { animation: none; } }
+/* v1.1.0 round-2 visual fixes from live screenshots */
+.settings .health-toggle-row { flex-direction: row; align-items: center; justify-content: space-between; }
+.settings .health-toggle-row input[type="checkbox"] {
+  appearance: none; -webkit-appearance: none; flex: none;
+  width: 46px; height: 27px; min-height: 27px; padding: 0; margin: 0;
+  border-radius: 999px; border: 1px solid var(--border);
+  background: rgba(255,255,255,.07); position: relative; cursor: pointer;
+  transition: background .18s ease;
+}
+.settings .health-toggle-row input[type="checkbox"]::after {
+  content: ""; position: absolute; top: 2px; inset-inline-start: 3px;
+  width: 21px; height: 21px; border-radius: 50%; background: #8b90a7;
+  transition: transform .18s ease, background .18s ease;
+}
+.settings .health-toggle-row input[type="checkbox"]:checked { background: rgba(45,212,191,.35); }
+.settings .health-toggle-row input[type="checkbox"]:checked::after { transform: translateX(-18px); background: #2dd4bf; }
+[dir="ltr"] .settings .health-toggle-row input[type="checkbox"]:checked::after { transform: translateX(18px); }
+.hamburger-menu { bottom: auto; max-height: calc(100vh - 150px); overflow-y: auto; }
+
+/* ===== v1.1.0 review round 1 fixes =====
+   Settings: one scroll area only; footer is a normal flex row
+   below it (never sticky over content), with bottom clearance so
+   the last title/row scrolls fully into view. Tabs: equal columns
+   (minmax(0,1fr) so long labels cannot widen their column).
+   Toast: top of the panel, never over the latest reply line. */
+.settings { overflow: hidden; }
+.settings-scroll { padding-bottom: 36px; scroll-padding-bottom: 36px; }
+.settings-card { scroll-margin-bottom: 36px; }
+.settings-footer { position: static; margin-top: 10px; background: transparent; }
+.settings-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.settings-tab { min-width: 0; width: 100%; font-size: 11px; padding-inline: 2px; }
+.settings-tab > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.nemo-toast { top: 158px; bottom: auto; max-width: min(92vw, 372px); text-wrap: balance;
+  white-space: normal; text-align: center; line-height: 1.55;
+  border: 1px solid rgba(45,212,191,.45); box-shadow: 0 14px 36px rgba(0,0,0,.5); }
+/* Plan honest states */
+.plan-status { margin: -4px 0 8px; font-size: 11.5px; font-weight: 800; color: var(--muted); }
+.plan-status-verified-done { color: #2ee06f; }
+.plan-status-failed { color: #ff8a8e; }
+.plan-status-open { color: #e5a13d; }
+.plan-card.plan-failed { border-color: rgba(229,72,77,.55); }
+.plan-step.pending { opacity: .62; }
+/* Sidebar: list visible on open, current badge, bounded height */
+.hamburger-menu { max-height: calc(100vh - 190px); }
+.menu-chats-list { max-height: 216px; }
+.menu-chat-item { display: flex; align-items: center; gap: 8px; }
+.menu-chat-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-current-badge { flex: none; font-size: 10px; font-weight: 800; color: #2dd4bf;
+  border: 1px solid rgba(45,212,191,.5); border-radius: 999px; padding: 1px 7px; }
+/* Connector import success state */
+#connectorStatus { white-space: pre-line; }
+#connectorStatus.connector-status-ok { color: #c9f7e3; font-size: 12.5px; line-height: 1.6;
+  border: 1px solid rgba(45,212,191,.5); background: rgba(45,212,191,.1);
+  border-radius: 12px; padding: 10px 12px; }
+.import-label { justify-content: center; text-align: center; }
+/* Main: labeled pills anchor the toolbar icons; starter chips
+   fill the empty state with real actions. */
+.chats-bar { justify-content: space-between; }
+.work-toggle { width: auto; gap: 7px; padding: 7px 13px; min-height: 38px; }
+.work-toggle-label { font-size: 12px; font-weight: 700; white-space: nowrap; }
+.starter-chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 20px; }
+.starter-chip { font: inherit; font-size: 12.5px; font-weight: 700; color: var(--text);
+  background: rgba(124,92,255,.16); border: 1px solid rgba(124,92,255,.45);
+  border-radius: 999px; padding: 8px 14px; cursor: pointer; }
+.starter-chip:hover { background: rgba(124,92,255,.3); }
+.empty-hint { margin-block: auto; }
+
+.connector-row { padding-block: 8px; }
+.settings-card[data-settings-section="connectors"] { gap: 10px; }
+.settings-card[data-settings-section="connectors"] .hint { font-size: 12.5px; line-height: 1.55; }
+.connector-row { min-height: 40px; }

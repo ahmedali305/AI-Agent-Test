@@ -91,10 +91,28 @@
       items.map((m) => `- ${m.text}`).join('\n');
   }
 
+  function stripSecrets(value) {
+    if (Array.isArray(value)) return value.map(stripSecrets);
+    if (value && typeof value === 'object') {
+      const out = {};
+      for (const [k, v] of Object.entries(value)) {
+        if (/api.?key|token|secret|pass(word|wd)?|pwd|authorization|credential|private.?key|session|cookie|bearer|jwt|^key$|^auth$/i.test(k)) continue;
+        out[k] = stripSecrets(v);
+      }
+      return out;
+    }
+    return typeof value === 'string'
+      ? value.replace(/\b(sk-[A-Za-z0-9_-]{12,}|csk-[A-Za-z0-9_-]{12,}|xai-[A-Za-z0-9_-]{12,}|pplx-[A-Za-z0-9_-]{12,}|AKIA[A-Z0-9]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|gsk_[A-Za-z0-9_-]{12,}|hf_[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,}|AIza[A-Za-z0-9_-]{12,}|xox[baprs]-[A-Za-z0-9-]{12,})\b/g, '[redacted]')
+        .replace(/Bearer\s+[A-Za-z0-9._-]{12,}/gi, 'Bearer [redacted]')
+        .replace(/(password|passwd|pwd|api[_-]?key|كلمه السر|كلمة السر)\s*(?:is|:|=)\s*\S+/gi, '$1: [redacted]')
+        .replace(/(https?:\/\/)[^/@\s]+@/gi, '$1[redacted]@')
+      : value;
+  }
+
   /* Export: chats + memories + prompts + non-sensitive settings.
      Brains are exported WITHOUT apiKey — keys never leave the device. */
   function buildExport({ chats, memories, prompts, settings }, now = Date.now()) {
-    return {
+    return stripSecrets({
       app: EXPORT_APP,
       version: EXPORT_VERSION,
       exportedAt: new Date(now).toISOString(),
@@ -119,7 +137,7 @@
           // apiKey intentionally omitted
         })),
       },
-    };
+    });
   }
 
   /* Returns null when valid, else { code, section?, message } —
@@ -159,6 +177,6 @@
     MEM_KEY, PROMPT_KEY, MAX_MEMORIES, MAX_PROMPTS, EXPORT_APP, EXPORT_VERSION,
     parseRememberCommand, parseSavePromptCommand, loadList, saveList,
     addMemory, addPrompt, deleteRecord, memoryContext,
-    buildExport, validateExport, mergeRecords,
+    buildExport, validateExport, mergeRecords, stripSecrets,
   };
 });

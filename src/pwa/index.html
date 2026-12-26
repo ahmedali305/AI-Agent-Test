@@ -1,1 +1,106 @@
-<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="manifest.webmanifest"><title>Nemo AI</title><style>body{font-family:system-ui;background:#111827;color:#fff;margin:0;padding:24px}main{max-width:720px;margin:auto}button,input{font:inherit;padding:12px;border-radius:12px}section{background:#1f2937;padding:16px;border-radius:16px;margin:12px 0}li{margin:6px 0}</style></head><body><main><h1>Nemo AI — PWA</h1><p>استورد حزمة مزامنة Nemo لعرض محادثاتك وذكرياتك ومهامك على الويب والموبايل.</p><input type="file" id="f" accept="application/json"><div id="out"></div></main><script>if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');function render(d){out.textContent='';for(const[k,label]of[['chats','المحادثات'],['memories','الذكريات'],['tasks','المهام'],['reminders','التذكيرات']]){const sec=document.createElement('section');const h=document.createElement('h2');h.textContent=label+' ('+(d[k]||[]).length+')';sec.append(h);const ul=document.createElement('ul');for(const x of(d[k]||[]).slice(0,50)){const li=document.createElement('li');li.textContent=x.title||x.text||(x.messages&&x.messages[0]&&x.messages[0].text)||x.id||'';ul.append(li);}sec.append(ul);out.append(sec);}}try{const saved=JSON.parse(localStorage.getItem('nemo-sync'));if(saved&&saved.app==='nemo-ai'){for(const k of['chats','memories','tasks','reminders'])saved[k]=Array.isArray(saved[k])?saved[k].filter(x=>x&&typeof x==='object'):[];render(saved);}}catch(e){}f.onchange=async()=>{try{const d=JSON.parse(await f.files[0].text());if(!d||d.app!=='nemo-ai'||d.version!==1||['chats','memories','tasks','reminders'].some(k=>d[k]!==undefined&&!Array.isArray(d[k])))throw new Error('bad bundle');for(const k of['chats','memories','tasks','reminders'])d[k]=(d[k]||[]).filter(x=>x&&typeof x==='object');localStorage.setItem('nemo-sync',JSON.stringify(d));render(d);}catch(e){out.textContent='الملف مش حزمة مزامنة صالحة.';}};</script></body></html>
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#17122b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<title>Nemo AI — Web & Mobile</title>
+<style>
+:root{color-scheme:dark;--bg:#100d1f;--card:#1d1833;--line:#352c58;--text:#f6f3ff;--muted:#b9b0d8;--accent:#7c5cff;--accent2:#14b8a6}
+*{box-sizing:border-box}body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:radial-gradient(900px 500px at 80% -10%,#35256e,transparent),var(--bg);color:var(--text);margin:0;padding:20px 20px 40px}
+main{max-width:820px;margin:auto}header{display:flex;gap:16px;align-items:center;margin:8px 0 18px}header img{width:72px;height:72px;border-radius:22px}h1{margin:0;font-size:30px}.sub{color:var(--muted);margin:4px 0 0;line-height:1.7}
+.card{background:rgba(29,24,51,.94);border:1px solid var(--line);border-radius:20px;padding:18px;margin:14px 0;box-shadow:0 18px 50px rgba(0,0,0,.35)}
+.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:stretch}.row>*{display:flex;align-items:center;justify-content:center;text-align:center;min-height:48px}button,label.file{font:inherit;border:0;border-radius:13px;padding:11px 16px;background:var(--accent);color:white;cursor:pointer;font-weight:700}
+button.secondary,label.file{background:#2a2347;border:1px solid var(--line)}button.danger{background:#4a1f2b}button:disabled{opacity:.75;cursor:default}
+input[type=search]{font:inherit;flex:1;min-width:210px;padding:11px 14px;border-radius:13px;border:1px solid var(--line);background:#141126;color:var(--text)}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.stat{background:#141126;border:1px solid var(--line);border-radius:16px;padding:14px;min-height:86px}.stat b{font-size:24px;display:block}.stat span{color:var(--muted)}
+ul{list-style:none;padding:0;margin:0}li{padding:11px 2px;border-top:1px solid rgba(255,255,255,.08);line-height:1.65;overflow-wrap:anywhere}li:first-child{border-top:0}.meta{color:var(--muted);font-size:13px}
+#status{min-height:24px;color:var(--muted)}.privacy{border-color:rgba(20,184,166,.55);box-shadow:0 18px 50px rgba(0,0,0,.35),inset 0 0 0 1px rgba(20,184,166,.18)}@media(max-width:560px){body{padding:14px}header img{width:58px;height:58px}h1{font-size:25px}}
+html{scrollbar-width:thin;scrollbar-color:#352c58 transparent}:focus-visible{outline:2px solid #7c5cff;outline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+  <header><img src="icon-512.png" alt="Nemo AI"><div><h1>Nemo AI</h1><p class="sub">نسخة الويب والموبايل للمزامنة والعرض والبحث (مش شات كامل ولا إدخال مفاتيح). استورد حزمة مزامنة من تطبيق الكمبيوتر، وبياناتك تفضل على الجهاز ده بس.</p></div></header>
+  <section class="card privacy"><strong>خصوصية كل جهاز لوحده</strong><p class="sub">مفيش حساب مشترك ومفيش ذاكرة مشتركة بين الناس. كل جهاز له محادثاته وذاكرته وإعداداته ومفاتيحه. حزمة المزامنة لا تحتوي مفاتيح API أبدًا.</p></section>
+  <section class="card">
+    <div class="row">
+      <label class="file">استيراد حزمة مزامنة<input id="file" type="file" accept="application/json,.json" hidden></label>
+      <button id="install" class="secondary">ثبّت التطبيق</button>
+      <button id="export" class="secondary">تصدير من الجهاز</button>
+      <button id="clear" class="danger">امسح بيانات الجهاز</button>
+    </div>
+    <p id="status" role="status"></p>
+    <div class="row"><input id="search" type="search" placeholder="ابحث في المحادثات والذكريات والمهام…"></div>
+  </section>
+  <section class="card"><div id="stats" class="stats"></div></section>
+  <div id="out"></div>
+</main>
+<script>
+const KEY='nemo-sync-v1';
+const sections=[['chats','المحادثات'],['memories','الذكريات'],['prompts','البرومبتات'],['tasks','المهام'],['reminders','التذكيرات']];
+const $=id=>document.getElementById(id);
+let data=load();let installPrompt=null;
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;});
+$('install').onclick=async()=>{if(!installPrompt){$('status').textContent='التثبيت من قائمة المتصفح: اختار «تثبيت التطبيق» أو «إضافة للشاشة الرئيسية».';return;}installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;};
+function stripSecrets(v){
+  if(Array.isArray(v))return v.map(stripSecrets);
+  if(v&&typeof v==='object'){const o={};for(const[k,x]of Object.entries(v)){if(/api.?key|token|secret|pass(word|wd)?|authorization|credential|private.?key|session|cookie|bearer|jwt|^key$|^auth$/i.test(k))continue;o[k]=stripSecrets(x);}return o;}
+  return typeof v==='string'?v.replace(/Bearer\s+[A-Za-z0-9._-]{12,}/gi,'Bearer [redacted]').replace(/(password|passwd|pwd|api[_-]?key|كلمه السر|كلمة السر)\s*(?:is|:|=)\s*\S+/gi,'$1: [redacted]').replace(/(https?:\/\/)[^/@\s]+@/gi,'$1[redacted]@').replace(/\b(sk-[A-Za-z0-9_-]{12,}|csk-[A-Za-z0-9_-]{12,}|xai-[A-Za-z0-9_-]{12,}|pplx-[A-Za-z0-9_-]{12,}|AKIA[A-Z0-9]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|gsk_[A-Za-z0-9_-]{12,}|hf_[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,}|AIza[A-Za-z0-9_-]{12,})\b/g,'[redacted]'):v;
+}
+function cleanBundle(d){
+  if(!d||typeof d!=='object'||d.app!=='nemo-ai'||(d.version!==1&&d.syncVersion!==1))throw new Error('bad bundle');
+  const out={app:'nemo-ai',version:1,syncVersion:1,privacy:'per-device-private; API keys excluded',exportedAt:d.exportedAt||new Date().toISOString()};
+  for(const[k]of sections){if(d[k]!==undefined&&!Array.isArray(d[k]))throw new Error('bad section');out[k]=(d[k]||[]).filter(x=>x&&typeof x==='object').map(stripSecrets);}
+  const st=d.settings||{};
+  out.databases=stripSecrets(d.databases&&typeof d.databases==='object'&&!Array.isArray(d.databases)?d.databases:{});out.ledger=stripSecrets(d.ledger&&Array.isArray(d.ledger.entries)?d.ledger:{entries:[],nextId:1});out.settings=stripSecrets({mode:st.mode||'auto',appLanguage:st.appLanguage||'ar',brains:(st.brains||[]).map(b=>({name:b.name||'',kind:b.kind||'cloud',baseUrl:b.baseUrl||'',model:b.model||''}))});
+  return out;
+}
+function load(){try{const cleaned=cleanBundle(JSON.parse(localStorage.getItem(KEY)));localStorage.setItem(KEY,JSON.stringify(cleaned));return cleaned;}catch(_){return cleanBundle({app:'nemo-ai',version:1});}}
+function save(){localStorage.setItem(KEY,JSON.stringify(data));}
+function merge(incoming){
+  for(const[k]of sections){
+    const byId=new Map((data[k]||[]).filter(x=>x.id).map(x=>[x.id,x]));
+    const noId=(data[k]||[]).filter(x=>!x.id);
+    for(const rec of incoming[k]||[]){
+      if(!rec.id){noId.push(rec);continue;}
+      const cur=byId.get(rec.id);
+      if(!cur||(rec.updatedAt||0)>(cur.updatedAt||0))byId.set(rec.id,rec);
+    }
+    data[k]=[...byId.values(),...noId];
+  }
+  if(incoming.settings)data.settings=incoming.settings;data.databases={...(incoming.databases||{}),...(data.databases||{})};const ids=new Set((data.ledger?.entries||[]).map(e=>e.id));data.ledger=data.ledger&&Array.isArray(data.ledger.entries)?data.ledger:{entries:[],nextId:1};for(const e of incoming.ledger?.entries||[])if(e&&!ids.has(e.id))data.ledger.entries.push(e);
+}
+function titleOf(x){const msg=x.messages&&x.messages.find(m=>m.text);return x.title||x.text||x.name||(msg&&msg.text)||x.id||'—';}
+function render(){
+  const q=$('search').value.trim().toLowerCase();
+  $('stats').innerHTML=sections.map(([k,label])=>`<div class="stat"><b>${(data[k]||[]).length}</b><span>${label}</span></div>`).join('');
+  $('out').innerHTML='';
+  for(const[k,label]of sections){
+    const items=(data[k]||[]).filter(x=>!q||JSON.stringify(x).toLowerCase().includes(q)).slice(0,100);
+    const sec=document.createElement('section');sec.className='card';
+    const h=document.createElement('h2');h.textContent=`${label} (${items.length})`;sec.append(h);
+    const ul=document.createElement('ul');
+    if(!items.length){const li=document.createElement('li');li.className='meta';li.textContent='مفيش حاجة هنا لسه.';ul.append(li);}
+    for(const x of items){const li=document.createElement('li');li.textContent=titleOf(x);ul.append(li);}
+    sec.append(ul);$('out').append(sec);
+  }
+}
+$('file').onchange=async()=>{
+  const f=$('file').files[0];$('file').value='';if(!f)return;
+  try{merge(cleanBundle(JSON.parse(await f.text())));save();render();$('status').textContent='تمام، اتدمجت الحزمة على الجهاز ده من غير مفاتيح.';}
+  catch(_){$('status').textContent='الملف مش حزمة مزامنة صالحة من Nemo.';}
+};
+$('export').onclick=()=>{
+  const blob=new Blob([JSON.stringify(cleanBundle({...data,exportedAt:new Date().toISOString()}),null,2)],{type:'application/json'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='nemo-sync.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+$('clear').onclick=()=>{if(!confirm('تمسح بيانات Nemo من الجهاز ده بس؟'))return;localStorage.removeItem(KEY);data=load();render();$('status').textContent='اتمسحت بيانات الجهاز ده.';};
+$('search').oninput=render;
+render();
+</script>
+</body>
+</html>

@@ -44,6 +44,11 @@ const MathPhysics = window.NemoMathPhysics;
 const Islamic = window.NemoIslamic;
 const DatabaseCv = window.NemoDatabaseCv;
 const Accountant = window.NemoAccountant;
+const TaskEngine = window.NemoTaskEngine;
+const Connectors = window.NemoConnectors;
+const MemoryV2 = window.NemoMemoryV2;
+const SafetyActions = window.NemoSafetyActions;
+const MediaVerify = window.NemoMediaVerify;
 /* Reply language (v0.5.1, Ahmed): every RESULT follows the language
    he typed/spoke in, independent of app UI language. rt() = result
    strings in the reply language; t() = UI chrome in app language.
@@ -841,7 +846,19 @@ function attachRunCode(div, text) {
   div.after(row);
 }
 
-function finalizeAssistant(div, text, meta = null, lang = null) {
+/* Settle the plan card honestly (review round 1): only an actual
+   produced+verified result checks every step. Demo/no-brain and
+   failure replies settle 'failed' (execute marked !, verify and
+   summary stay open); produced-but-unverified settles 'open'. */
+function settleActivePlan(outcome, reason) {
+  const ap = window.__nemoActivePlan;
+  if (!ap || ap.run.status !== 'running') return;
+  TaskEngine.finishRun(ap.run, outcome || 'done', reason);
+  updatePlanCard(ap.el, ap.run);
+  window.__nemoActivePlan = null;
+}
+function finalizeAssistant(div, text, meta = null, lang = null, opts = null) {
+  settleActivePlan((opts && opts.plan) || 'done', opts && opts.reason);
   convertWorkingBubbleToReply(div);
   div.classList.remove('typing', 'streaming');
   renderRichText(div, text);
@@ -1059,7 +1076,11 @@ async function askBrain(agent, userText, imageDataUrl, priorHistory, onToken, so
     agentId: agent.id,
     corrective,
     languageInstruction: Lang.instructionFor(replyLang || currentReplyLang),
-    memoryContext: Library.memoryContext(AgentOS.rankMemories(memories, userText, 12)),
+    memoryContext: Library.memoryContext(
+      MemoryV2.rankCrossChat(memories, chatState.chats, userText, 10)
+        .map((r) => ({ text: r.text })))
+      + MemoryV2.projectContextFor(loadProjectContexts(), userText)
+        .map((pc) => '\n[Project: ' + pc.project + '] ' + pc.notes.join(' | ')).join(''),
     sourceContext,
   }) + '\n\n' + Relevance.instruction() + (planText ? '\n\nInternal plan to follow (do not repeat it verbatim):\n' + planText : '') + (regenOpts ? '\n\n' + Regen.variationInstruction(
     Lang.nameFor(replyLang || currentReplyLang), regenOpts.previousReply, regenOpts.strong) : '');
@@ -4130,6 +4151,13 @@ async function handleSend(userText, regenCtx = null) {
   if (spawnAgentChip(agent)) {
     addMessage(rt('managerCreated', { agent: agentName(agent, replyLang) }), 'system', null, null, replyLang);
   }
+  /* v1.1 plan card: long tasks show plan → execute → verify. */
+  let planRun = null; let planCardEl = null;
+  if (!regenCtx && TaskEngine.wantsPlan(text)) {
+    planRun = TaskEngine.createRun(TaskEngine.buildPlan(text, replyLang === 'ar' ? 'ar' : 'en'));
+    planCardEl = renderPlanCard(planRun, replyLang);
+    window.__nemoActivePlan = { run: planRun, el: planCardEl };
+  }
   const bubble = makeWorkingBubble(replyLang);
   const onToken = (soFar) => {
     convertWorkingBubbleToReply(bubble);
@@ -4203,38 +4231,38 @@ async function handleSend(userText, regenCtx = null) {
     try {
       if (docEntry && !otherEntries.length) await handleDocument(docEntry.parsed, text, bubble, agent);
       else await handleAttachments([...(docEntry ? [docEntry] : []), ...otherEntries], text, bubble, agent);
-    } finally { removeWorkingOverlay(); sending = false; syncChatControls(); }
+    } finally { settleActivePlan('open'); removeWorkingOverlay(); sending = false; syncChatControls(); }
     return;
   }
   if (!image && !videos.length
       && Experts.wantsDeepResearch(text)) {
     try { await handleDeepResearch(text, bubble, agent); }
-    finally { removeWorkingOverlay(); sending = false; syncChatControls(); }
+    finally { settleActivePlan('open'); removeWorkingOverlay(); sending = false; syncChatControls(); }
     return;
   }
   const cyberIntent = !image && !videos.length && !Intent.isHowToChat(text) ? Experts.parseCyberLabIntent(text) : null;
   if (cyberIntent && cyberIntent.target) {
     try { await handleCyberLab(cyberIntent, text, bubble); }
-    finally { removeWorkingOverlay(); sending = false; syncChatControls(); }
+    finally { settleActivePlan('open'); removeWorkingOverlay(); sending = false; syncChatControls(); }
     return;
   }
   if (!image && !videos.length && CodeReview
       && (CodeReview.wantsClean(text) || CodeReview.wantsReview(text))
       && lastCodeBlocks(text).length) {
     try { await handleCodeReviewIntent(text, bubble, CodeReview.wantsClean(text)); }
-    finally { removeWorkingOverlay(); sending = false; syncChatControls(); }
+    finally { settleActivePlan('open'); removeWorkingOverlay(); sending = false; syncChatControls(); }
     return;
   }
   const projectIntent = !image && !videos.length && !Intent.isHowToChat(text)
     ? Projects.parseProjectIntent(text) : null;
   if (projectIntent) {
     try { await handleProjectBuild(projectIntent, text, bubble, agent); }
-    finally { removeWorkingOverlay(); sending = false; syncChatControls(); }
+    finally { settleActivePlan('open'); removeWorkingOverlay(); sending = false; syncChatControls(); }
     return;
   }
   if (!image && !videos.length && Experts.wantsRun(text) && !Intent.isHowToChat(text)) {
     try { await handleRunCodeIntent(text, bubble); }
-    finally { removeWorkingOverlay(); sending = false; syncChatControls(); }
+    finally { settleActivePlan('open'); removeWorkingOverlay(); sending = false; syncChatControls(); }
     return;
   }
   const simIntent = !image && !videos.length ? Simulations.parseSimIntent(text) : null;
@@ -4259,7 +4287,7 @@ async function handleSend(userText, regenCtx = null) {
   }
   if (!image && !videos.length && MathPhysics && MathPhysics.isStuck(text)) {
     try { await handleDeepResearch(text, bubble, agent); }
-    finally { removeWorkingOverlay(); sending = false; syncChatControls(); }
+    finally { settleActivePlan('open'); removeWorkingOverlay(); sending = false; syncChatControls(); }
     return;
   }
   if (!image && !videos.length && DatabaseCv && DatabaseCv.isCvIntent(text) && text.length > 300) {
@@ -4277,7 +4305,8 @@ async function handleSend(userText, regenCtx = null) {
         await revealText(bubble, reply); finalizeAssistant(bubble, reply);
       } catch (_) {
         const reply = Islamic.formatUnavailable(verseRef);
-        await revealText(bubble, reply); finalizeAssistant(bubble, reply);
+        await revealText(bubble, reply);
+        finalizeAssistant(bubble, reply, null, null, { plan: 'failed', reason: reply });
       }
       sending = false; syncChatControls(); return;
     }
@@ -4354,20 +4383,20 @@ async function handleSend(userText, regenCtx = null) {
   const drugIntent = !image && !videos.length ? Encyclopedia.parseDrugIntent(text) : null;
   if (drugIntent) {
     try { await handleDrugInfo(drugIntent, bubble, agent); }
-    finally { removeWorkingOverlay(); sending = false; syncChatControls(); }
+    finally { settleActivePlan('open'); removeWorkingOverlay(); sending = false; syncChatControls(); }
     return;
   }
   const bookIntent = !image && !videos.length ? Encyclopedia.parseBookIntent(text) : null;
   if (bookIntent) {
     try { await handleBookSearch(bookIntent, bubble); }
-    finally { removeWorkingOverlay(); sending = false; syncChatControls(); }
+    finally { settleActivePlan('open'); removeWorkingOverlay(); sending = false; syncChatControls(); }
     return;
   }
   const createFileIntent = !image && !videos.length
     ? FileMaker.parseCreateFileIntent(text) : null;
   if (createFileIntent) {
     try { await handleCreateFile(createFileIntent, text, bubble, agent); }
-    finally { removeWorkingOverlay(); sending = false; syncChatControls(); }
+    finally { settleActivePlan('open'); removeWorkingOverlay(); sending = false; syncChatControls(); }
     return;
   }
   const curr = Encyclopedia.detectCurriculum(text);
@@ -4375,24 +4404,48 @@ async function handleSend(userText, regenCtx = null) {
     text += '\n[Curriculum context: country=' + (curr.country || '?')
       + ', level=' + (curr.level || '?') + ']';
   }
+  /* v1.1 connector recall + project note (deterministic, local) */
+  if (!image && !videos.length) {
+    const projNote = Connectors.parseProjectNote(text);
+    if (projNote) {
+      saveProjectContexts(MemoryV2.setProjectContext(loadProjectContexts(), projNote.project, projNote.note));
+      renderProjects();
+      const reply = Connectors.projectSaved(projNote.project, replyLang);
+      await revealText(bubble, reply); finalizeAssistant(bubble, reply);
+      sending = false; syncChatControls(); return;
+    }
+    const imports = loadConnectorImports();
+    const recallKind = Connectors.parseRecallIntent(text);
+    if (recallKind) {
+      const reply = imports[recallKind]
+        ? imports[recallKind].summary
+        : Connectors.UI_TEXT[replyLang === 'ar' ? 'ar' : 'en'].nothingImported;
+      await revealText(bubble, reply); finalizeAssistant(bubble, reply);
+      sending = false; syncChatControls(); return;
+    }
+  }
   const scheduled = !image && !videos.length ? AgentOS.parseScheduledTask(text, Date.now()) : null;
   if (scheduled) { const list=loadTasks(); list.push({id:Date.now().toString(36),...scheduled}); saveTasks(list); renderTasks(); const reply=rt('taskSaved',{recurrence:scheduled.recurrence,title:scheduled.title}); await revealText(bubble,reply); finalizeAssistant(bubble,reply); sending=false; syncChatControls(); return; }
   if (!image && !videos.length && DiskCleanup.isCleanupRequest(text, (priorHistory || []).map((m) => m.content || '').join(' '))) {
     let reply;
     try { reply = await diskCleanupReply(); }
     catch (e) { reply = rt('healthFailed', { reason: String(e.message || e) }); }
-    await revealText(bubble, reply); finalizeAssistant(bubble, reply);
+    await revealText(bubble, reply);
+    finalizeAssistant(bubble, reply, null, null,
+      reply.startsWith(rt('healthFailed', { reason: '' }).slice(0, 12)) ? { plan: 'failed', reason: reply } : null);
     sending = false; syncChatControls(); return;
   }
   if (!image && !videos.length && DeviceHealth.isHealthRequest(text)) {
     let reply;
     try { reply = await deviceHealthReply(); }
     catch (e) { reply = rt('healthFailed', { reason: String(e.message || e) }); }
-    await revealText(bubble, reply); finalizeAssistant(bubble, reply);
+    await revealText(bubble, reply);
+    finalizeAssistant(bubble, reply, null, null,
+      reply.startsWith(rt('healthFailed', { reason: '' }).slice(0, 12)) ? { plan: 'failed', reason: reply } : null);
     sending = false; syncChatControls(); return;
   }
   const deviceIntent = !image && !videos.length ? AgentOS.parseDeviceIntent(text) : null;
-  if (deviceIntent) { let reply; try { const r=await desktop.deviceAction(deviceIntent); reply=r&&r.ok?rt('deviceDone',{action:deviceIntent.type+(r.moved!==undefined?` (${r.moved})`:'')}):(r&&r.error==='cancelled'?rt('deviceCancelled'):rt('deviceFailed',{reason:(r&&r.error)||'unknown'})); } catch(e){ reply=rt('deviceFailed',{reason:String(e.message||e)}); } await revealText(bubble,reply); finalizeAssistant(bubble,reply); sending=false; syncChatControls(); return; }
+  if (deviceIntent) { let reply; try { const r=await desktop.deviceAction(deviceIntent); reply=r&&r.ok?rt('deviceDone',{action:deviceIntent.type+(r.moved!==undefined?` (${r.moved})`:'')}):(r&&r.error==='cancelled'?rt('deviceCancelled'):rt('deviceFailed',{reason:(r&&r.error)||'unknown'})); } catch(e){ reply=rt('deviceFailed',{reason:String(e.message||e)}); } await revealText(bubble,reply); finalizeAssistant(bubble,reply,null,null,reply.startsWith(rt('deviceDone',{action:''}).slice(0,8))?null:{plan:'failed',reason:reply}); sending=false; syncChatControls(); return; }
   const reminderParsed = Reminders.parseReminder(text, new Date());
   if (reminderParsed && !image && !videos.length) {
     const list = loadReminders();
@@ -4530,6 +4583,7 @@ async function handleSend(userText, regenCtx = null) {
         setWorkingStatus(bubble, rt('thinking'));
       }
     }
+    let planOutcome = 'done'; let planReason = '';
     if (agent.id === 'device' && !image) {
       reply = await getDeviceStatus(); // local hands: no cloud needed
     } else {
@@ -4542,15 +4596,19 @@ async function handleSend(userText, regenCtx = null) {
         reply = await localCaptionReply(image, text, agent,
           (pct) => { setWorkingStatus(bubble, rt('visionDownloading', { pct })); })
           || rt('visionNoModel');
+        if (reply === rt('visionNoModel')) { planOutcome = 'failed'; planReason = Connectors.UI_TEXT[replyLang === 'ar' ? 'ar' : 'en'].planNoBrain; }
         pendingProviderDetail = lastVisionDiag;
       } else if (!queue.length && !image) {
+        /* No usable brain: the demo/offline reply is NOT execution. */
+        planOutcome = 'failed';
+        planReason = Connectors.UI_TEXT[replyLang === 'ar' ? 'ar' : 'en'].planNoBrain;
         reply = (s.brains.length && !navigator.onLine)
           ? rt('offlineNoLocal')
           : demoReply();
       } else {
         const visionImage = image ? await prepareVisionImage(image) : null;
         const tinyImage = image ? await prepareVisionImage(image, 256, 12000) : null;
-        if (image && !visionImage) reply = rt('visionBadImage');
+        if (image && !visionImage) { reply = rt('visionBadImage'); planOutcome = 'failed'; planReason = reply; }
         let result = null;
         try {
           if (!reply) result = await askBrain(agent, text, visionImage, priorHistory, onToken,
@@ -4626,6 +4684,24 @@ async function handleSend(userText, regenCtx = null) {
             }
           }
         }
+        /* v1.1 self-check: wrong name (Neo), wrong language, false
+           guarantee, unfinished — retry once with the exact fix. */
+        if (!image && reply) {
+          const check = TaskEngine.selfCheck(text, reply, replyLang);
+          if (!check.ok) {
+            try {
+              setWorkingStatus(bubble, rt('thinking'));
+              const fixed = await askBrain(agent,
+                text + '\n\n[Self-check fix: ' + TaskEngine.correctiveInstruction(check.issues, replyLang) + ']',
+                null, priorHistory, onToken,
+                window.NemoSearch.buildSourceContext(sources), true,
+                null, replyLang, null, null, null);
+              if (fixed.text && TaskEngine.selfCheck(text, fixed.text, replyLang).issues.length < check.issues.length) {
+                result = fixed; reply = fixed.text;
+              }
+            } catch (_) { /* keep original reply */ }
+          }
+        }
         /* ↻ variation guard (v0.6.1, Ahmed): near-identical to the
            previous reply, or drifted to another language -> retry
            ONCE stronger (hotter + explicit variation + pinned lang),
@@ -4667,7 +4743,7 @@ async function handleSend(userText, regenCtx = null) {
       }
     }
     if (bubble.textContent !== reply) await revealText(bubble, reply);
-    finalizeAssistant(bubble, reply, meta);
+    finalizeAssistant(bubble, reply, meta, null, { plan: planOutcome, reason: planReason });
     if (pendingProviderDetail) appendProviderDetail(bubble, pendingProviderDetail);
     if (reply && reply.includes('ollama pull moondream')) appendMoondreamOffer(bubble);
     if (garbleNote) {
@@ -4676,10 +4752,12 @@ async function handleSend(userText, regenCtx = null) {
   } catch (err) {
     if (err.streamInterrupted && err.partialText) {
       // Brain died mid-reply: keep what was shown, never mix in another brain.
-      finalizeAssistant(bubble, err.partialText, meta);
+      finalizeAssistant(bubble, err.partialText, meta, null,
+        { plan: 'failed', reason: TaskEngine.failureReason(err, replyLang) });
       addMessage(rt('streamInterrupted'), 'system');
     } else {
       bubble.remove();
+      settleActivePlan('failed', TaskEngine.failureReason(err, replyLang));
       addMessage(rt('allBrainsFailed', { error: brainErrorText(err) }), 'assistant');
     }
   } finally {
@@ -6036,7 +6114,16 @@ function renderActiveChat() {
         <img src="assets/icon.png" alt="" draggable="false" />
         <p class="welcome-title">${t('welcomeTitle')}</p>
         <p class="welcome-subtitle">${t('welcomeSubtitle')}</p>
+        <div class="starter-chips"></div>
       </div>`;
+    const chipsBox = messagesEl.querySelector('.starter-chips');
+    const starters = Connectors.UI_TEXT[appLang === 'ar' ? 'ar' : 'en'].starters || [];
+    for (const text of starters) {
+      const chip = document.createElement('button');
+      chip.type = 'button'; chip.className = 'starter-chip'; chip.textContent = text;
+      chip.addEventListener('click', () => { if (!sending) handleSend(text); });
+      chipsBox.appendChild(chip);
+    }
   } else {
     for (const m of activeChat.messages) {
       renderMessage(m.text, m.role);
@@ -6149,7 +6236,7 @@ async function deleteAllSavedChats() {
   setChatsPanelOpen(false);
   closeHamburgerMenu();
   focusComposerSoon();
-  if (typeof showToast === 'function') showToast(t('deletedAllChats'));
+  if (typeof showToast === 'function') showToast(t('deletedAllChats', { count: saved.length }));
 }
 function renderMenuChatsList(saved) {
   const menu = $('menuChatsList'); if (!menu) return;
@@ -6164,7 +6251,16 @@ function renderMenuChatsList(saved) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'menu-chat-item' + (chat.id === activeChat.id ? ' active' : '');
-    b.textContent = (chat.pinned ? '📌 ' : '') + displayChatTitle(chat);
+    const label = document.createElement('span');
+    label.className = 'menu-chat-label';
+    label.textContent = (chat.pinned ? '📌 ' : '') + displayChatTitle(chat);
+    b.appendChild(label);
+    if (chat.id === activeChat.id) {
+      const badge = document.createElement('span');
+      badge.className = 'chat-current-badge';
+      badge.textContent = t('currentBadge');
+      b.appendChild(badge);
+    }
     b.title = displayChatTitle(chat);
     b.addEventListener('click', () => { closeHamburgerMenu(); openChat(chat.id); });
     menu.appendChild(b);
@@ -6181,7 +6277,12 @@ if ($('hamburgerBtn')) {
     const menu = $('hamburgerMenu');
     const open = menu.classList.toggle('hidden') === false;
     $('hamburgerBtn').setAttribute('aria-expanded', String(open));
-    if (open) renderChatsList();
+    if (open) {
+      /* List visible immediately (review: count 3 but no list). */
+      $('menuChatsList').classList.remove('hidden');
+      $('chatsToggle').setAttribute('aria-expanded', 'true');
+      renderChatsList();
+    }
   });
   document.addEventListener('click', (e) => {
     const menu = $('hamburgerMenu');
@@ -6303,9 +6404,51 @@ if (healthToggleEl) healthToggleEl.addEventListener('change', async () => {
 });
 syncHealthToggle();
 let lastReleaseUrl='';
-$('checkUpdateBtn').addEventListener('click', async () => { const st=$('updateStatus'); st.textContent=t('updateChecking'); try{ const r=await desktop.checkUpdate(); if(!r.ok) st.textContent=t('updateFailed',{reason:r.error||'unknown'}); else if(r.noRelease) st.textContent=t('updateNoRelease'); else if(r.updateAvailable){st.textContent=t('updateAvailable',{version:r.latest}); lastReleaseUrl=r.url; $('openReleaseBtn').classList.remove('hidden');} else st.textContent=t('updateLatest',{version:r.current}); }catch(e){st.textContent=t('updateFailed',{reason:String(e.message||e)});} });
+let lastUpdateInfo=null;
+if (window.desktop && desktop.onUpdateEvent) desktop.onUpdateEvent((ev) => {
+  const st = $('updateStatus'); if (!st || !ev) return;
+  if (ev.type === 'progress') st.textContent = t('updateDownloading', { percent: ev.percent || 0 });
+  else if (ev.type === 'downloaded') {
+    st.textContent = t('updateDownloaded', { version: ev.version || (lastUpdateInfo && lastUpdateInfo.latest) || '' });
+    $('installUpdateBtn').classList.remove('hidden');
+    $('downloadUpdateBtn').classList.add('hidden');
+  } else if (ev.type === 'error') st.textContent = TaskEngine.failureReason(ev.error || 'unknown', appLang);
+});
+$('checkUpdateBtn').addEventListener('click', async () => {
+  const st = $('updateStatus'); st.textContent = t('updateChecking');
+  $('downloadUpdateBtn').classList.add('hidden'); $('installUpdateBtn').classList.add('hidden');
+  try {
+    const r = await desktop.checkUpdate(); lastUpdateInfo = r;
+    if (!r.ok) st.textContent = TaskEngine.failureReason(r.error || 'unknown', appLang);
+    else if (r.noRelease) st.textContent = t('updateNoRelease');
+    else if (r.updateAvailable) {
+      st.textContent = t('updateAvailable', { version: r.latest }) + (r.asset ? ` (${r.asset.name})` : '');
+      lastReleaseUrl = r.url; $('openReleaseBtn').classList.remove('hidden');
+      if (r.asset || r.canAutoUpdate) $('downloadUpdateBtn').classList.remove('hidden');
+      else st.textContent += ' ' + t('updateNoAsset');
+    } else st.textContent = t('updateLatest', { version: r.current });
+  } catch (e) { st.textContent = TaskEngine.failureReason(e, appLang); }
+});
+$('downloadUpdateBtn').addEventListener('click', async () => {
+  const st = $('updateStatus'); $('downloadUpdateBtn').disabled = true;
+  st.textContent = t('updateDownloading', { percent: 0 });
+  try {
+    const r = await desktop.downloadUpdate();
+    if (!r.ok) st.textContent = TaskEngine.failureReason(r.error || 'unknown', appLang);
+    else {
+      st.textContent = t('updateDownloaded', { version: r.version || '' });
+      $('installUpdateBtn').classList.remove('hidden'); $('downloadUpdateBtn').classList.add('hidden');
+    }
+  } catch (e) { st.textContent = TaskEngine.failureReason(e, appLang); }
+  $('downloadUpdateBtn').disabled = false;
+});
+$('installUpdateBtn').addEventListener('click', async () => {
+  const st = $('updateStatus'); st.textContent = t('updateInstalling');
+  try { const r = await desktop.installUpdate(); if (!r.ok) st.textContent = TaskEngine.failureReason(r.error || 'unknown', appLang); }
+  catch (e) { st.textContent = TaskEngine.failureReason(e, appLang); }
+});
 $('openReleaseBtn').addEventListener('click',()=>{if(lastReleaseUrl)desktop.openExternal(lastReleaseUrl);});
-$('syncExportBtn').addEventListener('click',()=>{const data=AgentOS.syncBundle({chats:chatState.chats,memories,prompts:promptLibrary,reminders:loadReminders(),tasks:loadTasks(),settings:loadSettings()});downloadBlob(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),'application/json','nemo-sync');});
+$('syncExportBtn').addEventListener('click',()=>{const data=AgentOS.syncBundle({chats:chatState.chats,memories,prompts:promptLibrary,reminders:loadReminders(),tasks:loadTasks(),settings:loadSettings(),databases:(()=>{try{return JSON.parse(localStorage.getItem('nemo_databases')||'{}')}catch(_){return{}}})(),ledger:(()=>{try{return JSON.parse(localStorage.getItem('nemo_ledger')||'{"entries":[],"nextId":1}')}catch(_){return{entries:[],nextId:1}}})()});downloadBlob(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),'application/json','nemo-sync');});
 $('exportBtn').addEventListener('click', () => {
   const data = Library.buildExport({
     chats: chatState.chats, memories, prompts: promptLibrary, settings: loadSettings(),
@@ -6358,12 +6501,14 @@ $('importInput').addEventListener('change', async (e) => {
     if (data.settings.appLanguage !== undefined) s.appLanguage = I18n.normalizeAppLanguage(data.settings.appLanguage);
     for (const b of data.settings.brains || []) {
       if (b.baseUrl && !s.brains.some((x) => x.baseUrl === b.baseUrl && x.model === b.model)) {
-        s.brains.push({ ...b, apiKey: '' }); // keys are never imported
+        s.brains.push({ name:String(b.name||'').slice(0,80), kind:b.kind==='local'?'local':'cloud', baseUrl:/^https?:\/\//i.test(String(b.baseUrl||''))?String(b.baseUrl).replace(/(https?:\/\/)[^/@\s]+@/gi,'$1'):'', model:String(b.model||'').slice(0,160), apiKey:'' }); // whitelist: keys/secrets never imported
       }
     }
     saveSettings(s);
     syncModeSelect(); syncMicSettings(); applyAppLanguage(s.appLanguage);
   }
+  if(data.databases&&typeof data.databases==='object'&&!Array.isArray(data.databases)){let cur={};try{cur=JSON.parse(localStorage.getItem('nemo_databases')||'{}')}catch(_){}localStorage.setItem('nemo_databases',JSON.stringify(Library.stripSecrets({...data.databases,...cur})));}
+  if(data.ledger&&Array.isArray(data.ledger.entries)){let cur={entries:[],nextId:1};try{cur=JSON.parse(localStorage.getItem('nemo_ledger')||'{"entries":[],"nextId":1}')}catch(_){}const ids=new Set((cur.entries||[]).map(e=>e.id));for(const e of data.ledger.entries)if(e&&!ids.has(e.id))cur.entries.push(Library.stripSecrets(e));cur.nextId=Math.max(cur.nextId||1,data.ledger.nextId||1);localStorage.setItem('nemo_ledger',JSON.stringify(cur));}
   if(Array.isArray(data.tasks)){const m=Library.mergeRecords(loadTasks(),data.tasks);saveTasks(m.list);renderTasks();} if(Array.isArray(data.reminders)){const m=Library.mergeRecords(loadReminders(),data.reminders);saveReminders(m.list);renderReminders();} persistChats(); persistLibrary(); renderActiveChat();
   renderMessage(t('importDone', { chats: chatsMerge.added + chatsMerge.updated, memories: memMerge.added + memMerge.updated, prompts: promptMerge.added + promptMerge.updated }), 'system');
 });
@@ -6632,3 +6777,190 @@ inputEl.focus();
     menu.style.top = Math.max(4, Math.min(e.clientY, window.innerHeight - mh - 4)) + 'px';
   });
 })();
+
+
+/* ================= v1.1.0 connectors / memory / plan UI ================= */
+function loadProjectContexts() {
+  try { return JSON.parse(localStorage.getItem('nemo_project_contexts') || '{}'); } catch (_) { return {}; }
+}
+function saveProjectContexts(store) {
+  try { localStorage.setItem('nemo_project_contexts', JSON.stringify(store)); } catch (_) {}
+}
+function loadConnectorPerms() {
+  try { return Object.assign(Connectors.defaultPermissions(), JSON.parse(localStorage.getItem('nemo_connector_perms') || '{}')); }
+  catch (_) { return Connectors.defaultPermissions(); }
+}
+function saveConnectorPerms(perms) {
+  try { localStorage.setItem('nemo_connector_perms', JSON.stringify(perms)); } catch (_) {}
+}
+function loadConnectorImports() {
+  try { return JSON.parse(localStorage.getItem('nemo_connector_imports') || '{}'); } catch (_) { return {}; }
+}
+function saveConnectorImport(kind, summary) {
+  const all = loadConnectorImports();
+  all[kind] = { summary, at: Date.now() };
+  try { localStorage.setItem('nemo_connector_imports', JSON.stringify(all)); } catch (_) {}
+}
+function v110() { return Connectors.UI_TEXT[appLang === 'ar' ? 'ar' : 'en']; }
+function renderConnectors() {
+  const L = v110();
+  const set = (id, text) => { const el = $(id); if (el) el.textContent = text; };
+  set('connectorsTabLabel', L.tab); set('connectorsTitle', L.title);
+  set('connectorsHint', L.hint); set('connectorImportLabel', L.importLabel);
+  set('rssUrlLabel', L.rss); set('rssFetchBtn', L.fetch);
+  set('memoryV2Title', L.memTitle); set('memoryV2Hint', L.memHint);
+  set('dedupeMemoriesBtn', L.dedupe); set('memoryExportBtn', L.memExport);
+  set('projectNameLabel', L.project); set('projectNoteLabel', L.note);
+  set('projectSaveBtn', L.save);
+  const list = $('connectorsList'); if (!list) return;
+  const perms = loadConnectorPerms();
+  list.innerHTML = '';
+  for (const c of Connectors.CATALOG) {
+    const row = document.createElement('div');
+    row.className = 'connector-row' + (perms[c.id] ? ' on' : '') + (c.needsAccount ? ' needs-account' : '');
+    const label = document.createElement('span');
+    label.textContent = appLang === 'ar' ? c.ar : c.en;
+    const state = document.createElement('span');
+    state.className = 'connector-state';
+    state.textContent = c.needsAccount ? L.needs : (perms[c.id] ? L.on : L.off);
+    const toggle = document.createElement('button');
+    toggle.type = 'button'; toggle.className = 'connector-toggle';
+    toggle.setAttribute('role', 'switch');
+    toggle.setAttribute('aria-checked', String(!!perms[c.id]));
+    toggle.setAttribute('aria-label', label.textContent);
+    toggle.disabled = c.needsAccount;
+    toggle.addEventListener('click', () => {
+      const res = Connectors.setPermission(loadConnectorPerms(), c.id, !loadConnectorPerms()[c.id]);
+      if (res.ok) { saveConnectorPerms(res.permissions); renderConnectors(); }
+    });
+    row.append(label, state, toggle);
+    list.appendChild(row);
+  }
+  renderProjects();
+}
+function renderProjects() {
+  const box = $('projectsList'); if (!box) return;
+  const store = loadProjectContexts();
+  box.innerHTML = '';
+  for (const [project, notes] of Object.entries(store)) {
+    const item = document.createElement('div');
+    item.className = 'library-item';
+    const span = document.createElement('span');
+    span.className = 'library-item-text'; span.dir = 'auto';
+    span.textContent = project + ': ' + notes.join(' | ');
+    item.appendChild(span); box.appendChild(item);
+  }
+}
+function connectorStatus(text, ok) {
+  const el = $('connectorStatus'); if (!el) return;
+  el.textContent = text;
+  el.classList.toggle('connector-status-ok', !!ok && !!text);
+  if (text) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+async function handleConnectorFile(file) {
+  const L = v110();
+  const name = (file && file.name || '').toLowerCase();
+  const kind = name.endsWith('.ics') ? 'calendar-ics'
+    : name.endsWith('.eml') ? 'email-eml'
+    : /\.(xml|rss|atom)$/.test(name) ? 'rss' : null;
+  if (!kind) { connectorStatus(L.badFile); return; }
+  if (!Connectors.canUse(loadConnectorPerms(), kind)) { connectorStatus(L.denied); return; }
+  try {
+    const text = await file.text();
+    const data = kind === 'calendar-ics' ? Connectors.parseICS(text)
+      : kind === 'email-eml' ? Connectors.parseEML(text) : Connectors.parseFeed(text);
+    const summary = Connectors.summarizeImport(kind, data, appLang === 'ar' ? 'ar' : 'en');
+    saveConnectorImport(kind, summary);
+    connectorStatus('✓ ' + file.name + '\n' + summary, true);
+  } catch (e) { connectorStatus(TaskEngine.failureReason(e, appLang)); }
+}
+const connectorInput = $('connectorImportInput');
+if (connectorInput) connectorInput.addEventListener('change', (e) => {
+  if (e.target.files[0]) handleConnectorFile(e.target.files[0]);
+  e.target.value = '';
+});
+const rssBtn = $('rssFetchBtn');
+if (rssBtn) rssBtn.addEventListener('click', async () => {
+  const L = v110();
+  if (!Connectors.canUse(loadConnectorPerms(), 'rss')) { connectorStatus(L.denied); return; }
+  const url = ($('rssUrl').value || '').trim();
+  if (!/^https:\/\//i.test(url)) { connectorStatus(L.badFile); return; }
+  connectorStatus(L.fetching);
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const feed = Connectors.parseFeed(await res.text());
+    const summary = Connectors.summarizeImport('rss', feed, appLang === 'ar' ? 'ar' : 'en');
+    saveConnectorImport('rss', summary);
+    connectorStatus('✓ ' + url + '\n' + summary, true);
+  } catch (e) { connectorStatus(TaskEngine.failureReason(e, appLang)); }
+});
+const dedupeBtn = $('dedupeMemoriesBtn');
+if (dedupeBtn) dedupeBtn.addEventListener('click', () => {
+  const { kept, removed } = MemoryV2.dedupeMemories(memories);
+  memories = kept; persistLibrary();
+  connectorStatus(Connectors.dedupeStatus(removed.length, kept.length, appLang));
+});
+const memExportBtn = $('memoryExportBtn');
+if (memExportBtn) memExportBtn.addEventListener('click', () => {
+  const bundle = MemoryV2.exportBundle(
+    { memories, projects: loadProjectContexts(), prompts: promptLibrary },
+    MemoryV2.deviceId(localStorage));
+  downloadBlob(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }),
+    'application/json', 'nemo-memory');
+});
+const projectSaveBtn = $('projectSaveBtn');
+if (projectSaveBtn) projectSaveBtn.addEventListener('click', () => {
+  const name = ($('projectName').value || '').trim();
+  const note = ($('projectNote').value || '').trim();
+  if (!name || !note) return;
+  saveProjectContexts(MemoryV2.setProjectContext(loadProjectContexts(), name, note));
+  $('projectNote').value = '';
+  renderProjects();
+});
+function renderPlanCard(run, lang) {
+  const card = document.createElement('div');
+  card.className = 'plan-card';
+  card.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  const title = document.createElement('p');
+  title.className = 'plan-card-title';
+  title.textContent = Connectors.UI_TEXT[lang === 'ar' ? 'ar' : 'en'].plan;
+  card.dataset.lang = lang === 'ar' ? 'ar' : 'en';
+  const status = document.createElement('p');
+  status.className = 'plan-status';
+  card.append(title, status);
+  const steps = document.createElement('div');
+  steps.className = 'plan-steps';
+  card.appendChild(steps);
+  messagesEl.appendChild(card);
+  updatePlanCard(card, run);
+  smoothScrollToBottom();
+  return card;
+}
+function updatePlanCard(card, run) {
+  if (!card || !run) return;
+  const L = Connectors.UI_TEXT[card.dataset.lang === 'ar' ? 'ar' : 'en'];
+  const status = card.querySelector('.plan-status');
+  if (status) {
+    status.textContent = run.status === 'verified-done' ? L.planDone
+      : run.status === 'failed' ? L.planFailed
+      : run.status === 'open' ? L.planOpen : L.planRunning;
+    status.className = 'plan-status plan-status-' + run.status;
+  }
+  card.classList.toggle('plan-failed', run.status === 'failed');
+  const box = card.querySelector('.plan-steps');
+  if (!box) return;
+  box.innerHTML = '';
+  run.plan.steps.forEach((step, i) => {
+    const row = document.createElement('div');
+    row.className = 'plan-step ' + step.status;
+    const mark = document.createElement('span');
+    mark.className = 'plan-mark';
+    mark.textContent = step.status === 'done' ? '✓' : step.status === 'failed' ? '!' : String(i + 1);
+    const label = document.createElement('span');
+    label.textContent = step.title + (step.note && step.status === 'failed' ? ' — ' + step.note : '');
+    row.append(mark, label);
+    box.appendChild(row);
+  });
+}
+renderConnectors();

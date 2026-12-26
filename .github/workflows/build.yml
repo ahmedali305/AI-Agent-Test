@@ -1,4 +1,4 @@
-name: Build installers
+name: Build and release Nemo AI
 
 on:
   push:
@@ -6,21 +6,64 @@ on:
       - 'v*'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        include:
+          - os: windows-latest
+            command: npx electron-builder --win nsis --publish never
+            artifact: nemo-windows
+          - os: macos-latest
+            command: npx electron-builder --mac dmg zip --publish never
+            artifact: nemo-macos
+          - os: ubuntu-latest
+            command: npx electron-builder --linux AppImage --publish never
+            artifact: nemo-linux
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: npm install
-      - run: npm run dist
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: ${{ matrix.command }}
       - uses: actions/upload-artifact@v4
         with:
-          name: personal-ai-agent-${{ matrix.os }}
-          path: dist/*
-          if-no-files-found: ignore
+          name: ${{ matrix.artifact }}
+          path: |
+            dist/*.exe
+            dist/*.dmg
+            dist/*.zip
+            dist/*.AppImage
+            dist/*.blockmap
+            dist/latest*.yml
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Publish GitHub Release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="RELEASE_NOTES_${GITHUB_REF_NAME}.md"
+          if [ ! -f "$notes" ]; then notes="RELEASE_NOTES.md"; fi
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" release-assets/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" release-assets/* --title "Nemo AI $GITHUB_REF_NAME" --notes-file "$notes"
+          fi

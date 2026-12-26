@@ -1,5 +1,54 @@
 # Nemo AI — مساعدك الشخصي العائم
 
+## Download Nemo AI v1.1.0
+
+Download the ready app from **GitHub Releases** — no Terminal and no npm for normal users:
+
+https://github.com/ahmedali305/AI-Agent-Test/releases
+
+- **Windows:** download `Nemo-AI-Setup-1.1.0-x64.exe`, run it, then open **Nemo AI**. The installer is currently unsigned, so SmartScreen may warn: **More info → Run anyway** only if you downloaded it from this official repository.
+- **macOS:** download the `.dmg`, open it, and drag Nemo AI to Applications.
+- **Linux:** download the `.AppImage`, make it executable, and run it.
+- **Web/mobile:** open https://ahmedali305.github.io/AI-Agent-Test/ after GitHub Pages is enabled for this repository (workflow included), install it from the browser, then import a key-free sync bundle exported from the desktop app. The PWA is a viewer/search/sync companion, not a full chat and it has no API-key entry.
+
+### Private memory for every device
+
+Yes — every download is separate. Each person's chats, explicit memories, settings, databases and API keys stay on **their own device**. There is no shared memory between people. Export/sync bundles never include API keys, tokens, passwords or credentials; sync happens only when the user explicitly exports on one device and imports on another.
+
+### Updates
+
+Nemo checks this repository's GitHub Releases. When a newer version exists, Settings → General shows **Download update** with progress, then **Install update**. Packaged builds use electron-updater when available; otherwise Nemo downloads the exact platform installer from this repository and opens it only after the user presses Install.
+
+### Developers
+
+```bash
+npm install
+npm test
+npm start
+```
+
+Release process and legal/name/icon gates: see `RELEASE_CHECKLIST.md` and `RELEASE_NOTES_v1.1.0.md`.
+
+
+## v1.1.0 — Frontier-gap build (cumulative on v1.0.0)
+
+Visual defects from the v1.0.0 review (8.1/10) fixed: SVG settings
+icons (no emoji tofu boxes), 3×2 settings tab grid, composer hidden
+under open settings, friendly localized update errors, equal PWA
+buttons. New: plan → execute → verify card for long tasks with
+checkpoints, quality brain routing, self-check/retry (name/language/
+false-guarantee), Arabic/English/code/info eval harness, safe-action
+risk classification + approval + undo journal, memory v2 (cross-chat
+ranking, dedupe, per-project context, key-free bundle), local
+connectors with explicit default-off permissions (calendar `.ics`,
+exported email `.eml`, RSS/Atom — **no live Gmail/WhatsApp**, those
+need account authorization on a hosted service), voice state flow
+with barge-in, image/video verification, honest animated-video
+labeling. Nemo has no frontier model of its own and never guarantees
+accuracy. Deferred ceilings are listed in `RELEASE_NOTES_v1.1.0.md`.
+Update from source: copy files over the existing folder (keep
+`node_modules` and `.git`), then `npm.cmd start`; no install.
+
 ## v0.9.3 — Disk cleanup solution + core relevance guard
 
 «المساحة الفاضية قليلة (7%) عاوز حل» now gets actionable cleanup
@@ -338,3 +387,6 @@ to Thanaweya), and books. Books come only from legal sources
 (Project Gutenberg, OpenLibrary) — no pirated copies. Drug active
 ingredients come from trusted sources (FDA/DailyMed/PubMed) as
 information only with a disclaimer, never diagnosis or prescription.
+
+
+> Key-storage disclosure: in this release API keys are stored locally on the user device in app settings storage, not in a hardware keychain and not encrypted with Electron safeStorage yet. They are never exported or synced, but anyone with access to that device profile may be able to read them. Use provider keys with limits and revoke them if the device is shared or lost.
