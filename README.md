@@ -1,15 +1,33 @@
 # Nemo AI — مساعدك الشخصي العائم
 
-## Download Nemo AI v1.1.2
+## Download Nemo AI v1.1.3
 
 Download the ready app from **GitHub Releases** — no Terminal and no npm for normal users:
 
 https://github.com/ahmedali305/AI-Agent-Test/releases
 
-- **Windows:** download `Nemo-AI-Setup-1.1.2-x64.exe`, run it, then open **Nemo AI**. The installer is currently unsigned, so SmartScreen may warn: **More info → Run anyway** only if you downloaded it from this official repository.
+- **Windows:** download `Nemo-AI-Setup-1.1.3-x64.exe`, run it, then open **Nemo AI**.
 - **macOS:** download the `.dmg`, open it, and drag Nemo AI to Applications.
 - **Linux:** download the `.AppImage`, make it executable, and run it.
 - **Web/mobile:** open https://ahmedali305.github.io/AI-Agent-Test/ after GitHub Pages is enabled for this repository (workflow included), install it from the browser, then import a key-free sync bundle exported from the desktop app. The PWA is a viewer/search/sync companion, not a full chat and it has no API-key entry.
+
+### ⚠️ Windows SmartScreen warning — expected / تحذير SmartScreen على Windows — متوقع
+
+**English:** The Windows installer is currently **unsigned** (no paid code-signing certificate yet), so Microsoft Defender SmartScreen may show **“Windows protected your PC”** when you run it. This warning is expected for now and does not by itself mean the file is harmful. To continue, **only if you downloaded the installer from this official repository's Releases page**:
+
+1. Click **More info**.
+2. Click **Run anyway**.
+3. Finish the setup normally.
+
+If you got the file from anywhere else, do not run it — download it again from the official Releases page above.
+
+**العربية:** ملف التثبيت على Windows حاليًا **غير موقّع** (لسه مفيش شهادة توقيع كود مدفوعة)، فممكن Microsoft Defender SmartScreen يطلع رسالة **«Windows protected your PC»** لما تشغّله. التحذير ده متوقع حاليًا، ومش معناه لوحده إن الملف ضار. عشان تكمل، **بس لو نزّلت الملف من صفحة Releases الرسمية للمستودع ده**:
+
+1. دوس **More info**.
+2. دوس **Run anyway**.
+3. كمّل التثبيت عادي.
+
+لو جبت الملف من أي مكان تاني ما تشغّلهوش، ونزّله من جديد من صفحة Releases الرسمية اللي فوق.
 
 ### Private memory for every device
 
@@ -27,17 +45,17 @@ npm test
 npm start
 ```
 
-Release process and legal/name/icon gates: see `RELEASE_CHECKLIST.md` and `RELEASE_NOTES_v1.1.2.md`.
+Release process and legal/name/icon gates: see `RELEASE_CHECKLIST.md` and `RELEASE_NOTES_v1.1.3.md`.
 
 
-## v1.1.2 — GitHub Actions CRLF hotfix (cumulative on v1.1.1)
+## v1.1.3 — GitHub Actions CRLF hotfix (cumulative on v1.1.1)
 
 The v1.1.1 release build failed in GitHub Actions at `npm test`
 (`chats.test.js:264`) because source-string tests assumed LF line
 endings while Windows checkouts use CRLF. Tests now normalize CRLF and
 `.gitattributes` pins LF checkout; delete-all behavior itself was
 already correct and is re-verified live. See
-`RELEASE_NOTES_v1.1.2.md`.
+`RELEASE_NOTES_v1.1.3.md`.
 
 ## v1.1.1 — Frontier-gap build (cumulative on v1.0.0)
 

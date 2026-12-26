@@ -8,7 +8,7 @@ const root = path.join(__dirname, '..');
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
 const norm = (s) => s.replace(/\r\n/g, '\n');
 
-assert.strictEqual(JSON.parse(read('package.json')).version, '1.1.2');
+assert.ok(JSON.parse(read('package.json')).version >= '1.1.2');
 assert.ok(read('.gitattributes').includes('* text=auto eol=lf'),
   'gitattributes pins LF checkout on every OS');
 // Simulate a Windows CRLF checkout of app.js and prove the exact

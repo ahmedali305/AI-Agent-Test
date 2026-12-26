@@ -6021,30 +6021,30 @@ function makeDraggable(el, { onClick = null, ignore = null } = {}) {
     dragging = true; moved = false;
     startX = lastX = e.screenX || e.clientX; startY = lastY = e.screenY || e.clientY;
     try { el.setPointerCapture(e.pointerId); } catch (_) {}
-    /* Main records grab offset from the OS cursor (v1.1.1). */
-    if (window.desktop && window.desktop.dragStart) {
-      window.desktop.dragStart({ screenX: e.screenX, screenY: e.screenY }).catch(() => {});
-    }
+    /* v1.1.3: do NOT start a window drag on pointerdown. A click
+       with no movement must never move the orb (Ahmed video: it
+       sank to the bottom by itself). Drag starts below, only after
+       real movement past the threshold. */
   });
   el.addEventListener('pointermove', (e) => {
     if (!dragging) return;
     if (!moved && Math.hypot((e.screenX || e.clientX) - startX, (e.screenY || e.clientY) - startY) < 5) return;
-    if (!moved) { moved = true; document.body.classList.add('dragging'); }
-    lastX = e.screenX; lastY = e.screenY;
-    if (rafId) return;
-    rafId = requestAnimationFrame(() => {
-      rafId = 0;
-      if (dragging && window.desktop && window.desktop.dragMove) {
-        window.desktop.dragMove({ screenX: lastX, screenY: lastY });
+    if (!moved) {
+      moved = true; document.body.classList.add('dragging');
+      /* Main polls the OS cursor itself; renderer screen coords are
+         never trusted for positioning (scaling feedback loop). */
+      if (window.desktop && window.desktop.dragStart) {
+        window.desktop.dragStart().catch(() => {});
       }
-    });
+    }
+    lastX = e.screenX; lastY = e.screenY;
   });
   const finish = (e) => {
     if (!dragging) return;
     dragging = false;
     if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
     document.body.classList.remove('dragging');
-    if (window.desktop && window.desktop.dragEnd) {
+    if (moved && window.desktop && window.desktop.dragEnd) {
       window.desktop.dragEnd().catch(() => {});
     }
     if (!moved && onClick) onClick(e);

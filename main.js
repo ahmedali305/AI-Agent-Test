@@ -732,36 +732,22 @@ ipcMain.handle('window-move-by', (_e, dx, dy) => {
   const pos = clampPosition(b.x + Math.round(dx), b.y + Math.round(dy), size);
   win.setPosition(pos.x, pos.y);
 });
-/* v1.1.1 avatar drag (Ahmed: orb moves far from the mouse). Root
-   cause: incremental screenX deltas over async IPC + setSize on
-   every move — under Windows DPI scaling each step drifted and
-   deltas were lost/coalesced, so the orb lagged away from cursor.
-   Fix: absolute positioning. At grab, main records the cursor's
-   offset inside the window from the OS cursor point (same DIP
-   space as bounds); every move sets position = cursor - offset,
-   so the grabbed point stays exactly under the mouse. No resize
-   during drag; size re-forced once at drag end. */
+/* v1.1.3 avatar drag (Ahmed video: click without moving, orb sank
+   to the bottom by itself and then would not drag up). Root cause:
+   renderer screenX/screenY were trusted as DIP coordinates. On
+   Windows display scaling they can disagree with window bounds, and
+   each setPosition generated further pointermove events, feeding
+   back into dragMove and walking the orb down-left while held.
+   Fix: renderer coordinates never position the window. A plain
+   click never starts a drag at all (drag starts only after real
+   movement past the threshold); main then polls the OS cursor
+   itself (same DIP space as bounds) and sets position =
+   cursor - grabOffset, clamped to the work area. Stationary cursor
+   = stationary orb; dragging up from the bottom edge works because
+   the OS cursor point is absolute. */
 let orbDrag = null;
-ipcMain.handle('window-drag-start', (_e, point = {}) => {
-  if (!win) return null;
-  const cursor = (Number.isFinite(point.screenX) && (point.screenX || point.screenY))
-    ? { x: point.screenX, y: point.screenY }
-    : screen.getCursorScreenPoint();
-  const b = win.getBounds();
-  orbDrag = { grabDX: cursor.x - b.x, grabDY: cursor.y - b.y };
-  return { cursor, bounds: b, grabDX: orbDrag.grabDX, grabDY: orbDrag.grabDY };
-});
-ipcMain.on('window-drag-move', (_e, point = {}) => {
-  if (!win || !orbDrag) return;
-  const cursor = (Number.isFinite(point.screenX) && (point.screenX || point.screenY))
-    ? { x: point.screenX, y: point.screenY }
-    : screen.getCursorScreenPoint();
-  const b = win.getBounds();
-  const size = collapsed ? ORB : { width: b.width, height: b.height };
-  const pos = clampPosition(cursor.x - orbDrag.grabDX, cursor.y - orbDrag.grabDY, size);
-  win.setPosition(Math.round(pos.x), Math.round(pos.y));
-});
-ipcMain.handle('window-drag-end', () => {
+function stopOrbDrag() {
+  if (orbDrag && orbDrag.timer) clearInterval(orbDrag.timer);
   const was = orbDrag; orbDrag = null;
   if (win && collapsed) {
     const b = win.getBounds();
@@ -769,6 +755,38 @@ ipcMain.handle('window-drag-end', () => {
       win.setSize(ORB.width, ORB.height);
     }
   }
+  return was;
+}
+ipcMain.handle('window-drag-start', () => {
+  if (!win) return null;
+  stopOrbDrag();
+  const cursor = screen.getCursorScreenPoint();
+  const b = win.getBounds();
+  const size = collapsed ? ORB : { width: b.width, height: b.height };
+  // Clamp the grab point inside the window: a stale/scaled offset
+  // outside the orb is exactly what made it jump away from the mouse.
+  const grabDX = Math.min(Math.max(cursor.x - b.x, 0), size.width);
+  const grabDY = Math.min(Math.max(cursor.y - b.y, 0), size.height);
+  orbDrag = { grabDX, grabDY, lastX: cursor.x, lastY: cursor.y, timer: null };
+  orbDrag.timer = setInterval(() => {
+    if (!win || !orbDrag) return;
+    const c = screen.getCursorScreenPoint();
+    if (c.x === orbDrag.lastX && c.y === orbDrag.lastY) return;
+    orbDrag.lastX = c.x; orbDrag.lastY = c.y;
+    const bb = win.getBounds();
+    const sz = collapsed ? ORB : { width: bb.width, height: bb.height };
+    const pos = clampPosition(c.x - orbDrag.grabDX, c.y - orbDrag.grabDY, sz);
+    if (pos.x !== bb.x || pos.y !== bb.y) {
+      win.setPosition(Math.round(pos.x), Math.round(pos.y));
+    }
+  }, 16);
+  return { cursor, bounds: b, grabDX, grabDY };
+});
+/* Kept for preload compatibility; renderer points are ignored so a
+   scaled/synthetic pointermove can never move the window. */
+ipcMain.on('window-drag-move', () => {});
+ipcMain.handle('window-drag-end', () => {
+  const was = stopOrbDrag();
   return { ok: Boolean(was), bounds: win ? win.getBounds() : null };
 });
 
