@@ -7,7 +7,7 @@ const Library = require('../src/library.js');
 const root = path.join(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
-assert.ok(['1.0.0','1.1.0','1.1.1'].includes(pkg.version), 'version is a known release');
+assert.ok(['1.0.0','1.1.0','1.1.1','1.1.2'].includes(pkg.version), 'version is a known release');
 assert.ok(pkg.dependencies['electron-updater'], 'electron-updater dependency');
 assert.strictEqual(pkg.build.publish[0].provider, 'github');
 assert.strictEqual(pkg.build.publish[0].owner, 'ahmedali305');

@@ -256,8 +256,8 @@ console.log(`\n${passed}/${passed} chats tests passed`);
 // v0.7.5 delete-all regression: composer/new-chat always usable
 {
   const fs = require('fs'); const path = require('path');
-  const app = fs.readFileSync(path.join(__dirname, '..', 'src', 'app.js'), 'utf8');
-  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'styles.css'), 'utf8');
+  const app = fs.readFileSync(path.join(__dirname, '..', 'src', 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'styles.css'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(css.includes('.hamburger-menu.hidden{visibility:hidden;pointer-events:none}'),
     'hidden sidebar never intercepts');
   assert.ok(app.includes('function focusComposerSoon()'), 'focus helper');

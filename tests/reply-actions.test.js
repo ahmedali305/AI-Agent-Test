@@ -5,8 +5,8 @@ const fs = require('fs');
 const path = require('path');
 const I18n = require('../src/i18n.js');
 const root = path.join(__dirname, '..');
-const app = fs.readFileSync(path.join(root, 'src/app.js'), 'utf8');
-const css = fs.readFileSync(path.join(root, 'src/styles.css'), 'utf8');
+const app = fs.readFileSync(path.join(root, 'src/app.js'), 'utf8').replace(/\r\n/g, '\n');
+const css = fs.readFileSync(path.join(root, 'src/styles.css'), 'utf8').replace(/\r\n/g, '\n');
 let n = 0;
 const ok = (cond, name) => { assert.ok(cond, name); n += 1; console.log(`ok ${n} - ${name}`); };
 
