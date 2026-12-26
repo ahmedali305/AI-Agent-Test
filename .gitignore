@@ -4,3 +4,6 @@ dist/
 *.log
 .DS_Store
 electron.zip
+
+# Old preview screenshots never ship in repo/package
+preview-*.png

@@ -1,12 +1,12 @@
 # Nemo AI — مساعدك الشخصي العائم
 
-## Download Nemo AI v1.1.0
+## Download Nemo AI v1.1.1
 
 Download the ready app from **GitHub Releases** — no Terminal and no npm for normal users:
 
 https://github.com/ahmedali305/AI-Agent-Test/releases
 
-- **Windows:** download `Nemo-AI-Setup-1.1.0-x64.exe`, run it, then open **Nemo AI**. The installer is currently unsigned, so SmartScreen may warn: **More info → Run anyway** only if you downloaded it from this official repository.
+- **Windows:** download `Nemo-AI-Setup-1.1.1-x64.exe`, run it, then open **Nemo AI**. The installer is currently unsigned, so SmartScreen may warn: **More info → Run anyway** only if you downloaded it from this official repository.
 - **macOS:** download the `.dmg`, open it, and drag Nemo AI to Applications.
 - **Linux:** download the `.AppImage`, make it executable, and run it.
 - **Web/mobile:** open https://ahmedali305.github.io/AI-Agent-Test/ after GitHub Pages is enabled for this repository (workflow included), install it from the browser, then import a key-free sync bundle exported from the desktop app. The PWA is a viewer/search/sync companion, not a full chat and it has no API-key entry.
@@ -27,10 +27,10 @@ npm test
 npm start
 ```
 
-Release process and legal/name/icon gates: see `RELEASE_CHECKLIST.md` and `RELEASE_NOTES_v1.1.0.md`.
+Release process and legal/name/icon gates: see `RELEASE_CHECKLIST.md` and `RELEASE_NOTES_v1.1.1.md`.
 
 
-## v1.1.0 — Frontier-gap build (cumulative on v1.0.0)
+## v1.1.1 — Frontier-gap build (cumulative on v1.0.0)
 
 Visual defects from the v1.0.0 review (8.1/10) fixed: SVG settings
 icons (no emoji tofu boxes), 3×2 settings tab grid, composer hidden
@@ -45,7 +45,7 @@ exported email `.eml`, RSS/Atom — **no live Gmail/WhatsApp**, those
 need account authorization on a hosted service), voice state flow
 with barge-in, image/video verification, honest animated-video
 labeling. Nemo has no frontier model of its own and never guarantees
-accuracy. Deferred ceilings are listed in `RELEASE_NOTES_v1.1.0.md`.
+accuracy. Deferred ceilings are listed in `RELEASE_NOTES_v1.1.1.md`.
 Update from source: copy files over the existing folder (keep
 `node_modules` and `.git`), then `npm.cmd start`; no install.
 

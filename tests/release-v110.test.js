@@ -5,7 +5,7 @@ const path = require('path');
 const Safety = require('../src/safety-actions.js');
 const root = path.join(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-assert.strictEqual(pkg.version, '1.1.0');
+assert.ok(['1.1.0','1.1.1'].includes(pkg.version));
 
 const html = fs.readFileSync(path.join(root, 'src/index.html'), 'utf8');
 for (const mod of ['task-engine.js', 'connectors.js', 'memory-v2.js', 'safety-actions.js', 'media-verify.js'])
@@ -34,8 +34,8 @@ for (const needle of ['Nemo-AI-Setup-1.1.0-x64.exe', 'unsigned', 'SmartScreen',
   'Paid code signing', 'Hosted accounts'])
   assert.ok(notes.includes(needle), 'release notes: ' + needle);
 const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
-assert.ok(readme.includes('Download Nemo AI v1.1.0'));
-assert.ok(readme.includes('RELEASE_NOTES_v1.1.0.md'));
+assert.ok(/Download Nemo AI v1\.\d+\.\d+/.test(readme));
+assert.ok(/RELEASE_NOTES_v1\.\d+\.\d+\.md/.test(readme));
 
 /* secret scan over shipped source (patterns only, values never printed) */
 for (const f of ['src/app.js', 'src/task-engine.js', 'src/connectors.js',

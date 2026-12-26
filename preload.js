@@ -10,6 +10,9 @@ contextBridge.exposeInMainWorld('desktop', {
   setCollapsed: (collapsed) => ipcRenderer.invoke('set-collapsed', collapsed),
   setWorkPanel: (open, dir) => ipcRenderer.invoke('set-work-panel', open, dir),
   moveWindowBy: (dx, dy) => ipcRenderer.invoke('window-move-by', dx, dy),
+  dragStart: (point) => ipcRenderer.invoke('window-drag-start', point),
+  dragMove: (point) => ipcRenderer.send('window-drag-move', point),
+  dragEnd: () => ipcRenderer.invoke('window-drag-end'),
   quitApp: () => ipcRenderer.invoke('quit-app'),
   focusWindow: () => ipcRenderer.invoke('focus-window'),
   readClipboard: () => ipcRenderer.invoke('clipboard-read'),
@@ -17,6 +20,7 @@ contextBridge.exposeInMainWorld('desktop', {
   writeClipboardImage: (dataUrl) => ipcRenderer.invoke('clipboard-write-image', dataUrl),
   searchSources: (query) => ipcRenderer.invoke('search-sources', query),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
+  oauthConnect: (payload) => ipcRenderer.invoke('oauth-connect', payload),
   /* v0.7.4: a link inside a browser tab that wants a new window
      becomes a new Nemo browser tab instead. */
   onBrowserNewTab: (callback) => {

@@ -159,7 +159,7 @@ pass('browser start page + shortcuts + address search');
 assert.ok(app.includes('appendLinkifiedText') && app.includes("a.className = 'chat-link'"), 'chat links linkified');
 assert.ok(app.includes('openBrowserTab(url); // exact link, never the start page'), 'chat link exact URL');
 assert.ok(app.includes('openBrowserTab(src.url)') && app.includes('openBrowserTab(item.sourceUrl)'), 'source chips internal');
-assert.strictEqual((app.match(/desktop\.openExternal/g) || []).length, 3, 'only browser external button leaves app');
+assert.strictEqual((app.match(/desktop\.openExternal/g) || []).length, 3, 'external only: browser button + release page (OAuth via main callback)');
 assert.ok(css.includes('.chat-link{'), 'chat link styled');
 pass('chat/source links open exact URL in browser tab');
 

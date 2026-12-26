@@ -127,19 +127,35 @@
      instead of mixing two brains in one message.
      Returns { text, brain, fallbackUsed, attempts:[{name, ok, error?}] } */
   async function askWithFallback(opts) {
-    const { brains, mode = 'auto', online = true, fetchFn, buildBody, onToken = null, stream = true } = opts;
+    const { brains, mode = 'auto', online = true, fetchFn, buildBody, onToken = null, stream = true,
+      timeoutMs = null, stallMs = 30000 } = opts;
     const queue = selectBrains(brains, mode, online).slice();
     const attempts = [];
     let lastError = null;
     for (let qi = 0; qi < queue.length; qi += 1) {
       const brain = queue[qi];
+      /* v1.1.1 anti-hang (Ahmed: offline sometimes freezes): every
+         attempt has a hard timeout. Cloud first-token 30s, local
+         (Ollama cold start) 90s; streaming stall 30s between
+         tokens. Timeout before first token => fallback to next
+         brain; after tokens => partialText, never a frozen UI. */
+      const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      let timer = null;
+      let sawToken = false;
+      const armTimer = (ms) => {
+        if (!ctl) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => ctl.abort(), ms);
+      };
       try {
         const headers = { 'Content-Type': 'application/json' };
         if (brain.apiKey) headers.Authorization = `Bearer ${brain.apiKey}`;
         const bodyObj = buildBody(brain);
         if (onToken && stream) bodyObj.stream = true;
+        armTimer(timeoutMs || (brain.kind === 'local' ? 90000 : 30000));
         const res = await fetchFn(`${String(brain.baseUrl).replace(/\/$/, '')}${brain.chatPath || '/chat/completions'}`, {
           method: 'POST', headers, body: JSON.stringify(bodyObj),
+          ...(ctl ? { signal: ctl.signal } : {}),
         });
         if (!res.ok) {
           const body = res.text ? await res.text().catch(() => '') : '';
@@ -149,13 +165,18 @@
           throw err;
         }
         let text;
+        const emitToken = onToken ? (full, delta, b) => {
+          sawToken = true; armTimer(stallMs); onToken(full, delta, b);
+        } : null;
         if (onToken && res.body && typeof res.body.getReader === 'function') {
-          text = (await readStream(res, onToken, brain)).trim();
+          armTimer(stallMs);
+          text = (await readStream(res, emitToken, brain)).trim();
         } else {
           const data = await res.json();
           text = data.choices?.[0]?.message?.content?.trim();
-          if (text && onToken) onToken(text, text, brain);
+          if (text && emitToken) emitToken(text, text, brain);
         }
+        clearTimeout(timer);
         if (!text) {
           const err = new Error('رد فاضي من النموذج');
           err.code = 'empty-reply';
@@ -164,6 +185,12 @@
         attempts.push({ name: brain.name, ok: true });
         return { text, brain, attempts, fallbackUsed: attempts.length > 1 || brain.kind === 'local' };
       } catch (err) {
+        clearTimeout(timer);
+        if (err && (err.name === 'AbortError' || /abort/i.test(err.message || ''))) {
+          err.code = 'timeout';
+          err.message = sawToken ? 'stream stalled (timeout)' : 'brain timeout — no response';
+          if (sawToken && !err.partialText) err.streamInterrupted = false;
+        }
         attempts.push({ name: brain.name, ok: false, error: err.message, status: err.status || null, code: err.code || null, detail: err.providerDetail || null, model: brain.model });
         if (err.streamInterrupted) { err.attempts = attempts; throw err; }
         lastError = err;
@@ -271,9 +298,13 @@
     const url = ollamaTagsUrl(base);
     if (!url) return null;
     try {
-      const res = await fetchFn(url, { method: 'GET' });
-      if (!res.ok) return null;
-      return pickOllamaVisionModel(await res.json());
+      const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctl ? setTimeout(() => ctl.abort(), 2500) : null;
+      try {
+        const res = await fetchFn(url, { method: 'GET', ...(ctl ? { signal: ctl.signal } : {}) });
+        if (!res.ok) return null;
+        return pickOllamaVisionModel(await res.json());
+      } finally { if (timer) clearTimeout(timer); }
     } catch (_) { return null; }
   }
   async function probeOllamaVision(brain, fetchFn, timeoutMs = 2500) {

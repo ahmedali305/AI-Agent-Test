@@ -5012,6 +5012,7 @@ let micEngineInUse = null;
    it exactly, the final transcript appends to it. */
 let micBaseText = '';
 let micPartialText = '';
+let micDraftPrefix = '';
 let micPaused = false;
 const micTimerClock = Voice.createRecordingTimer();
 const micPartials = Voice.createPartialScheduler();
@@ -5027,6 +5028,16 @@ let webSpeechCancelled = false;
 /* Generation token: a getUserMedia promise from a cancelled attempt
    must never resolve into (or reset) a newer session. */
 const micSession = Voice.createMicSessionGuard();
+let micSpeechStartedAt = 0;
+let micFirstDraftMs = null;
+function warmMicModels() {
+  if (!window.desktop || !window.desktop.warmLocalWhisper) return;
+  window.desktop.warmLocalWhisper({ quality: 'partial' }).catch(() => {});
+  window.desktop.warmLocalWhisper({ quality: 'fast' }).catch(() => {});
+}
+/* Warm on hover/focus too: by click time the draft model is loaded. */
+['pointerenter','focus','pointerdown'].forEach((ev) =>
+  micBtn.addEventListener(ev, warmMicModels, { passive: true }));
 
 function setMicStatus(text, { transcribing = false, timer = '' } = {}) {
   const bar = $('micStatus');
@@ -5211,10 +5222,11 @@ function micPcmSamples16k() {
   const merged = new Float32Array(total);
   let offset = 0;
   for (const chunk of micPcmChunks) { merged.set(chunk, offset); offset += chunk.length; }
-  return Voice.downsampleTo16k(merged, micPcmRate || 16000);
+  const mono16k = Voice.downsampleTo16k(merged, micPcmRate || 16000);
+  return Voice.partialWindow(Voice.trimLeadingSilence(mono16k, 16000), 16000, 15);
 }
 function showPartialDraft(text) {
-  micPartialText = String(text || '').trim();
+  micPartialText = Voice.composePartialText(micDraftPrefix, String(text || '').trim());
   inputEl.value = Voice.composePartialText(micBaseText, micPartialText);
   inputEl.classList.toggle('partial-draft', Boolean(micPartialText));
   autoGrow();
@@ -5250,7 +5262,18 @@ async function runPartialTranscription(generation) {
   micPartialNote = '';
   micPartials.end(result.detectedLanguage || null);
   if ((micState === 'recording' || micState === 'paused') && result.text) {
+    if (micFirstDraftMs === null && micSpeechStartedAt) {
+      micFirstDraftMs = Date.now() - micSpeechStartedAt;
+      window.__nemoMicTiming = { firstDraftMs: micFirstDraftMs, model: result.model || null };
+    }
     showPartialDraft(result.text);
+    /* Commit long takes in segments so the rolling window never
+       eats the beginning of the draft (review blocker). */
+    if (micPcmAudioMs() >= 14000) {
+      micDraftPrefix = micPartialText;
+      micPcmChunks = [];
+      micPartials.resetAudio();
+    }
   }
 }
 function maybeStartPartial() {
@@ -5380,16 +5403,17 @@ async function startRecording(engine) {
   } catch (_) { micAudioCtx = null; }
   /* Warm the live-draft model in the background (only if already
      downloaded) so the first draft is inference, not model load. */
-  if (window.desktop && window.desktop.warmLocalWhisper) {
-    window.desktop.warmLocalWhisper({ quality: 'fast' }).catch(() => {});
-  }
+  warmMicModels();
   const generation = micSession.next();
   micState = 'requesting';
   micEngineInUse = engine;
   micCancelled = false;
   micPeakLevel = null;
+  micSpeechStartedAt = 0;
+  micFirstDraftMs = null;
   micBaseText = inputEl.value;
   micPartialText = '';
+  micDraftPrefix = '';
   micPartialNote = '';
   micPaused = false;
   micPcmChunks = [];
@@ -5476,7 +5500,14 @@ async function startRecording(engine) {
     micPcmNode = micAudioCtx.createScriptProcessor(4096, 1, 1);
     micPcmNode.onaudioprocess = (e) => {
       if (micState !== 'recording' || micPaused) return;
-      micPcmChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+      const chunk = new Float32Array(e.inputBuffer.getChannelData(0));
+      micPcmChunks.push(chunk);
+      const rms = Voice.rmsLevel(chunk);
+      let peak = 0;
+      for (let i = 0; i < chunk.length; i += 1) peak = Math.max(peak, Math.abs(chunk[i]));
+      micPeakLevel = Math.max(micPeakLevel || 0, peak);
+      if (!micSpeechStartedAt && rms >= 0.012) micSpeechStartedAt = Date.now();
+      maybeStartPartial();
     };
     const mute = micAudioCtx.createGain();
     mute.gain.value = 0;
@@ -5507,7 +5538,7 @@ async function startRecording(engine) {
     setMicStatus(statusText, { timer: formatMicTimer(elapsed) });
   };
   updateStatus();
-  micTimerId = setInterval(updateStatus, 250);
+  micTimerId = setInterval(updateStatus, 100);
   micRecorder.start(250);
 }
 
@@ -5983,28 +6014,39 @@ $('closeBtn').addEventListener('click', () => {
    image drag is disabled in CSS/HTML so the cursor never shows
    not-allowed. */
 function makeDraggable(el, { onClick = null, ignore = null } = {}) {
-  let startX = 0, startY = 0, lastX = 0, lastY = 0, dragging = false, moved = false;
+  let startX = 0, startY = 0, lastX = 0, lastY = 0, dragging = false, moved = false, rafId = 0;
   el.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     if (ignore && e.target.closest(ignore)) return;
     dragging = true; moved = false;
-    startX = lastX = e.screenX; startY = lastY = e.screenY;
-    el.setPointerCapture(e.pointerId);
+    startX = lastX = e.screenX || e.clientX; startY = lastY = e.screenY || e.clientY;
+    try { el.setPointerCapture(e.pointerId); } catch (_) {}
+    /* Main records grab offset from the OS cursor (v1.1.1). */
+    if (window.desktop && window.desktop.dragStart) {
+      window.desktop.dragStart({ screenX: e.screenX, screenY: e.screenY }).catch(() => {});
+    }
   });
   el.addEventListener('pointermove', (e) => {
     if (!dragging) return;
-    if (!moved && Math.hypot(e.screenX - startX, e.screenY - startY) < 5) return;
+    if (!moved && Math.hypot((e.screenX || e.clientX) - startX, (e.screenY || e.clientY) - startY) < 5) return;
     if (!moved) { moved = true; document.body.classList.add('dragging'); }
-    const dx = e.screenX - lastX, dy = e.screenY - lastY;
     lastX = e.screenX; lastY = e.screenY;
-    if ((dx || dy) && window.desktop && window.desktop.moveWindowBy) {
-      window.desktop.moveWindowBy(dx, dy);
-    }
+    if (rafId) return;
+    rafId = requestAnimationFrame(() => {
+      rafId = 0;
+      if (dragging && window.desktop && window.desktop.dragMove) {
+        window.desktop.dragMove({ screenX: lastX, screenY: lastY });
+      }
+    });
   });
   const finish = (e) => {
     if (!dragging) return;
     dragging = false;
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
     document.body.classList.remove('dragging');
+    if (window.desktop && window.desktop.dragEnd) {
+      window.desktop.dragEnd().catch(() => {});
+    }
     if (!moved && onClick) onClick(e);
     moved = false;
   };
@@ -6448,7 +6490,8 @@ $('installUpdateBtn').addEventListener('click', async () => {
   catch (e) { st.textContent = TaskEngine.failureReason(e, appLang); }
 });
 $('openReleaseBtn').addEventListener('click',()=>{if(lastReleaseUrl)desktop.openExternal(lastReleaseUrl);});
-$('syncExportBtn').addEventListener('click',()=>{const data=AgentOS.syncBundle({chats:chatState.chats,memories,prompts:promptLibrary,reminders:loadReminders(),tasks:loadTasks(),settings:loadSettings(),databases:(()=>{try{return JSON.parse(localStorage.getItem('nemo_databases')||'{}')}catch(_){return{}}})(),ledger:(()=>{try{return JSON.parse(localStorage.getItem('nemo_ledger')||'{"entries":[],"nextId":1}')}catch(_){return{entries:[],nextId:1}}})()});downloadBlob(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),'application/json','nemo-sync');});
+function buildSyncBundle(){return AgentOS.syncBundle({chats:chatState.chats,memories,prompts:promptLibrary,reminders:loadReminders(),tasks:loadTasks(),settings:loadSettings(),databases:(()=>{try{return JSON.parse(localStorage.getItem('nemo_databases')||'{}')}catch(_){return{}}})(),ledger:(()=>{try{return JSON.parse(localStorage.getItem('nemo_ledger')||'{"entries":[],"nextId":1}')}catch(_){return{entries:[],nextId:1}}})()});}
+$('syncExportBtn').addEventListener('click',()=>{const data=buildSyncBundle();downloadBlob(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),'application/json','nemo-sync');});
 $('exportBtn').addEventListener('click', () => {
   const data = Library.buildExport({
     chats: chatState.chats, memories, prompts: promptLibrary, settings: loadSettings(),
@@ -6569,9 +6612,7 @@ applyAppLanguage(loadSettings().appLanguage);
 /* Warm the live-draft Whisper model in the background at launch
    (main only loads it if already downloaded — no surprise download),
    so the first recording drafts immediately (v0.4.9). */
-if (window.desktop && window.desktop.warmLocalWhisper) {
-  window.desktop.warmLocalWhisper({ quality: 'fast' }).catch(() => {});
-}
+warmMicModels();
 
 renderLibrary();
 
@@ -6964,3 +7005,172 @@ function updatePlanCard(card, run) {
   });
 }
 renderConnectors();
+
+/* OAuth connector framework (v1.1.1): prepares a real PKCE flow
+   with the user's own Client ID. Honest: no access until the user
+   creates the OAuth app and approves in the browser. */
+(function initOAuth() {
+  const btn = $('oauthStartBtn'); if (!btn || !window.NemoOAuth) return;
+  const saved = JSON.parse(localStorage.getItem('nemo_oauth_clients') || '{}');
+  const providerSel = $('oauthProvider'); const clientInput = $('oauthClientId');
+  const status = $('oauthStatus');
+  function syncSaved() { clientInput.value = saved[providerSel.value] || ''; }
+  providerSel.addEventListener('change', syncSaved); syncSaved();
+  btn.addEventListener('click', async () => {
+    const provider = providerSel.value;
+    const clientId = clientInput.value.trim();
+    const lang = appLang === 'ar' ? 'ar' : 'en';
+    if (!clientId) {
+      status.textContent = window.NemoOAuth.PROVIDERS[provider].setup[lang];
+      return;
+    }
+    saved[provider] = clientId;
+    localStorage.setItem('nemo_oauth_clients', JSON.stringify(saved));
+    const verifier = window.NemoOAuth.randomVerifier();
+    const state = window.NemoOAuth.randomVerifier().slice(0, 24);
+    sessionStorage.setItem('nemo_oauth_verifier_' + provider, verifier);
+    sessionStorage.setItem('nemo_oauth_state_' + provider, state);
+    const challenge = await window.NemoOAuth.pkceChallenge(verifier);
+    const built = window.NemoOAuth.buildAuthUrl(provider, { clientId, challenge, state });
+    if (!built.ok) { status.textContent = built.code; return; }
+    status.textContent = window.NemoOAuth.UI_TEXT[lang].opened;
+    if (window.desktop && window.desktop.oauthConnect) {
+      const result = await window.desktop.oauthConnect({
+        provider, clientId,
+        clientSecret: ($('oauthClientSecret') || {}).value || '',
+        authUrl: built.url,
+        tokenUrl: window.NemoOAuth.PROVIDERS[provider].tokenUrl,
+        verifier, state,
+      });
+      status.textContent = result && result.ok
+        ? window.NemoOAuth.UI_TEXT[lang].connected
+        : ((result && result.code) || 'oauth-failed');
+    } else window.open(built.url, '_blank');
+  });
+})();
+
+/* First-run onboarding (v1.1.1, Ahmed idea): optional, skippable,
+   never blocks; saved to local memory, editable in Settings. */
+(function initOnboarding() {
+  const OB = window.NemoOnboarding;
+  if (!OB || !OB.shouldShow(localStorage)) return;
+  const lang = appLang === 'ar' ? 'ar' : 'en';
+  const L = OB.TEXT[lang];
+  const backdrop = document.createElement('div');
+  backdrop.className = 'onboard-backdrop';
+  backdrop.id = 'onboarding';
+  const card = document.createElement('div');
+  card.className = 'onboard-card';
+  card.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  card.innerHTML = '<h2></h2><p class="hint"></p>'
+    + '<label class="ob-name-label"></label><input id="obName" type="text" autocomplete="name" />'
+    + '<label class="ob-lang-label"></label><select id="obLanguage"></select>'
+    + '<label class="ob-int-label"></label><textarea id="obInterests"></textarea>'
+    + '<div class="onboard-section"><h3 class="ob-brains-title"></h3><p class="hint ob-brains-hint"></p>'
+    + '<button type="button" class="secondary-btn" id="obBrainsBtn"></button></div>'
+    + '<div class="onboard-section"><h3 class="ob-mic-title"></h3><p class="hint ob-mic-hint"></p>'
+    + '<button type="button" class="secondary-btn" id="obMicBtn"></button> <span class="hint" id="obMicStatus"></span></div>'
+    + '<p class="hint ob-privacy" style="margin-top:12px"></p>'
+    + '<div class="onboard-row"><button type="button" class="onboard-skip" id="obSkip"></button>'
+    + '<button type="button" class="onboard-save" id="obSave"></button></div>';
+  card.querySelector('h2').textContent = L.title;
+  card.querySelector('.hint').textContent = L.intro;
+  card.querySelector('.ob-name-label').textContent = L.name;
+  card.querySelector('#obName').placeholder = L.namePh;
+  card.querySelector('.ob-lang-label').textContent = L.language;
+  card.querySelector('.ob-int-label').textContent = L.interests;
+  card.querySelector('#obInterests').placeholder = L.interestsPh;
+  card.querySelector('.ob-brains-title').textContent = L.brains;
+  card.querySelector('.ob-brains-hint').textContent = L.brainsHint;
+  card.querySelector('#obBrainsBtn').textContent = L.brainsBtn;
+  card.querySelector('.ob-mic-title').textContent = L.mic;
+  card.querySelector('.ob-mic-hint').textContent = L.micHint;
+  card.querySelector('#obMicBtn').textContent = L.micBtn;
+  card.querySelector('.ob-privacy').textContent = L.privacy;
+  card.querySelector('#obSkip').textContent = L.skip;
+  card.querySelector('#obSave').textContent = L.save;
+  const langSel = card.querySelector('#obLanguage');
+  for (const code of I18n.APP_LANGUAGES) {
+    const option = document.createElement('option');
+    option.value = code; option.textContent = I18n.LANGUAGE_NAMES[code];
+    langSel.appendChild(option);
+  }
+  langSel.value = appLang;
+  backdrop.appendChild(card);
+  document.body.appendChild(backdrop);
+  if (window.NemoCustomSelect) window.NemoCustomSelect.enhanceAll(card);
+  const close = () => { OB.markDone(localStorage); backdrop.remove(); inputEl.focus(); };
+  card.querySelector('#obSkip').addEventListener('click', close);
+  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
+  card.querySelector('#obBrainsBtn').addEventListener('click', () => {
+    close();
+    if ($('settings').classList.contains('hidden')) toggleSettingsPanel();
+    showSettingsSection('brains');
+  });
+  card.querySelector('#obMicBtn').addEventListener('click', async () => {
+    const status = card.querySelector('#obMicStatus');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((t) => t.stop());
+      status.textContent = L.micOk;
+    } catch (_) { status.textContent = L.micNo; }
+  });
+  card.querySelector('#obSave').addEventListener('click', () => {
+    const texts = OB.memoryTexts(lang, {
+      name: card.querySelector('#obName').value,
+      interests: card.querySelector('#obInterests').value,
+    });
+    for (const text of texts) Library.addMemory(memories, text);
+    if (texts.length) persistLibrary();
+    const chosen = I18n.normalizeAppLanguage(langSel.value);
+    if (chosen !== appLang) {
+      const s = loadSettings(); s.appLanguage = chosen; saveSettings(s);
+      applyAppLanguage(chosen);
+    }
+    close();
+  });
+  card.querySelector('#obName').focus();
+})();
+
+/* Optional self-host sync client (v1.1.1): talks to Ahmed's own
+   server/ only when he configures it. Key-free bundles only. */
+(function initSyncClient() {
+  const status = $('syncServerStatus'); if (!status) return;
+  const base = () => String($('syncServerUrl').value || '').replace(/\/$/, '');
+  const call = async (pathName, opts = {}) => {
+    const res = await fetch(base() + pathName, {
+      ...opts, signal: AbortSignal.timeout(10000),
+      headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) throw new Error(data.code || ('HTTP ' + res.status));
+    return data;
+  };
+  const auth = async (pathName) => {
+    try {
+      const data = await call(pathName, { method: 'POST', body: JSON.stringify({
+        username: $('syncUsername').value.trim(), password: $('syncPassword').value }) });
+      sessionStorage.setItem('nemo_sync_token', data.token);
+      status.textContent = 'OK: ' + data.username;
+    } catch (e) { status.textContent = String(e.message || e); }
+  };
+  $('syncRegisterBtn').addEventListener('click', () => auth('/register'));
+  $('syncLoginBtn').addEventListener('click', () => auth('/login'));
+  $('syncUploadBtn').addEventListener('click', async () => {
+    try {
+      const data = await call('/sync', { method: 'PUT',
+        headers: { Authorization: 'Bearer ' + sessionStorage.getItem('nemo_sync_token') },
+        body: JSON.stringify({ bundle: buildSyncBundle() }) });
+      status.textContent = 'Uploaded ' + data.bytes + ' bytes';
+    } catch (e) { status.textContent = String(e.message || e); }
+  });
+  $('syncDownloadBtn').addEventListener('click', async () => {
+    try {
+      const data = await call('/sync', {
+        headers: { Authorization: 'Bearer ' + sessionStorage.getItem('nemo_sync_token') } });
+      downloadBlob(new Blob([JSON.stringify(data.bundle, null, 2)],
+        { type: 'application/json' }), 'application/json', 'nemo-sync-download');
+      status.textContent = 'Downloaded sync bundle';
+    } catch (e) { status.textContent = String(e.message || e); }
+  });
+})();

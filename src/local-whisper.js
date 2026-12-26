@@ -47,9 +47,19 @@ const MODELS = {
     dtype: 'q8',
     downloadMB: 250,
   },
+  /* v1.1.1 live-draft-only model: whisper-base is markedly faster
+     than small/turbo on CPU, so words appear while speaking. Final
+     pass still uses the user's selected quality for accuracy. */
+  partial: {
+    quality: 'partial',
+    id: 'Xenova/whisper-base',
+    dtype: 'q8',
+    downloadMB: 145,
+  },
 };
 const MODEL_ID = MODELS.high.id;
 function modelForQuality(quality) {
+  if (quality === 'partial') return MODELS.partial;
   return MODELS[Voice.normalizeMicQuality(quality)];
 }
 
@@ -58,11 +68,11 @@ function modelForQuality(quality) {
    must only happen as a last-resort fallback after detection failed,
    because the library then defaults to English; the normal 'auto'
    path resolves detection first and passes the detected code here. */
-function buildTranscribeOptions(language, modelId = MODEL_ID) {
+function buildTranscribeOptions(language, modelId = MODEL_ID, { partial = false } = {}) {
   const options = {
     task: 'transcribe',
-    chunk_length_s: 30,
-    stride_length_s: 5,
+    chunk_length_s: partial ? 15 : 30,
+    stride_length_s: partial ? 3 : 5,
   };
   /* Model matters for Cantonese: large-v3-turbo has a yue token
      ('cantonese'), whisper-small does not ('chinese' fallback) —
@@ -285,7 +295,7 @@ function createLocalTranscriber({ loadPipeline, onProgress = () => {} } = {}) {
   /* samples: 16kHz mono Float32Array (renderer decodes + resamples).
      online is only used to explain a first-download failure: a
      cached model loads fine offline, so we always try first. */
-  async function transcribe(samples, language = 'auto', { online = true, quality = 'high', preferredLanguage = null } = {}) {
+  async function transcribe(samples, language = 'auto', { online = true, quality = 'high', preferredLanguage = null, partial = false } = {}) {
     const audio = samples instanceof Float32Array
       ? samples
       : Float32Array.from(samples || []);
@@ -331,7 +341,7 @@ function createLocalTranscriber({ loadPipeline, onProgress = () => {} } = {}) {
     }
     let result;
     try {
-      result = await pipeline.transcribe(audio, buildTranscribeOptions(effectiveLanguage, spec.id));
+      result = await pipeline.transcribe(audio, buildTranscribeOptions(effectiveLanguage, spec.id, { partial }));
     } catch (err) {
       throw Voice.voiceError('local-failed');
     }

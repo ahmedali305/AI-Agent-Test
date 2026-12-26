@@ -64,6 +64,7 @@ async function handle(msg) {
       online: msg.online !== false,
       quality: msg.quality,
       preferredLanguage: msg.preferredLanguage || null,
+      partial: Boolean(msg.partial),
     });
     send({
       id, ok: true, text: result.text, model: result.model,

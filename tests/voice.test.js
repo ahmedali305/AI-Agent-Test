@@ -298,25 +298,25 @@ const errRes = (status) => ({ ok: false, status, json: async () => ({}) });
   // 12) Live partial scheduler: single in-flight, new-audio gate,
   //     pause gate, language lock, explicit language respected
   const sched = Voice.createPartialScheduler();
-  assert.strictEqual(sched.shouldRun({ audioMs: 1000 }), false, 'too little audio for first draft');
-  assert.strictEqual(sched.shouldRun({ audioMs: 1800 }), true, 'v0.4.9 first draft at 1.8s');
+  assert.strictEqual(sched.shouldRun({ audioMs: 500 }), false, 'too little audio for first draft');
+  assert.strictEqual(sched.shouldRun({ audioMs: 900 }), true, 'v1.1.1 first draft at 0.9s');
   assert.strictEqual(sched.shouldRun({ audioMs: 9000, paused: true }), false, 'paused never schedules');
-  assert.strictEqual(sched.begin(1800), true);
+  assert.strictEqual(sched.begin(900), true);
   assert.strictEqual(sched.shouldRun({ audioMs: 20000 }), false, 'single in-flight');
   assert.strictEqual(sched.begin(20000), false, 'second begin rejected while in flight');
   assert.strictEqual(sched.end('ar'), 'ar', 'first detection locks');
   assert.strictEqual(sched.languageFor('auto'), 'ar', 'locked language reused');
   assert.strictEqual(sched.languageFor('fr'), 'fr', 'explicit language beats lock');
-  assert.strictEqual(sched.shouldRun({ audioMs: 3000 }), false, 'needs >=1.5s new audio');
-  assert.strictEqual(sched.shouldRun({ audioMs: 3300 }), true);
-  sched.begin(3300); sched.fail();
+  assert.strictEqual(sched.shouldRun({ audioMs: 1400 }), false, 'needs >=0.7s new audio');
+  assert.strictEqual(sched.shouldRun({ audioMs: 1600 }), true);
+  sched.begin(1600); sched.fail();
   assert.strictEqual(sched.isInFlight(), false, 'failure frees the slot silently');
   assert.strictEqual(sched.lockedLanguage(), 'ar', 'lock survives a failed partial');
   sched.markUnavailable();
   assert.strictEqual(sched.shouldRun({ audioMs: 30000 }), false, 'unavailable stops partials');
   sched.reset();
   assert.strictEqual(sched.lockedLanguage(), null);
-  assert.strictEqual(sched.shouldRun({ audioMs: 1800 }), true, 'reset re-arms scheduler');
+  assert.strictEqual(sched.shouldRun({ audioMs: 900 }), true, 'reset re-arms scheduler');
   // Paused state stops like recording (finish from pause)
   assert.deepStrictEqual(Voice.micStopDecision('paused', false),
     { action: 'stop', nextState: 'stopping' });

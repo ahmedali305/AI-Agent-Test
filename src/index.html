@@ -170,6 +170,24 @@
             <span class="rss-row"><input id="rssUrl" type="url" dir="ltr" placeholder="https://example.com/feed.xml" /><button type="button" id="rssFetchBtn" class="secondary-btn">اجلب</button></span>
           </label>
           <p id="connectorStatus" class="hint" dir="auto"></p>
+          <h3 class="settings-card-title"><span id="oauthTitle">ربط مباشر OAuth (اختياري)</span></h3>
+          <p class="hint" id="oauthHint">جهّز ربط Google/Microsoft/GitHub بمفاتيحك انت. مفيش وصول فعلي غير بعد ما تعمل OAuth app وتوافق في المتصفح.</p>
+          <label><span id="oauthProviderLabel">الخدمة</span>
+            <select id="oauthProvider" aria-label="OAuth provider">
+              <option value="google">Google (Gmail + Calendar)</option>
+              <option value="microsoft">Microsoft (Outlook + Calendar)</option>
+              <option value="github">GitHub</option>
+            </select>
+          </label>
+          <label><span>Client ID</span>
+            <input id="oauthClientId" type="text" dir="ltr" autocomplete="off" placeholder="Paste your OAuth Client ID" />
+          </label>
+          <label><span>Client Secret (Google Desktop only, optional)</span>
+            <input id="oauthClientSecret" type="password" dir="ltr" autocomplete="off" />
+          </label>
+          <p class="hint" dir="ltr">Redirect URI: http://127.0.0.1:8765/oauth/callback</p>
+          <div class="export-row"><button type="button" id="oauthStartBtn" class="secondary-btn">جهّز رابط الربط وافتحه</button></div>
+          <p id="oauthStatus" class="hint" dir="auto"></p>
           <h3 class="settings-card-title"><span class="card-icon" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg></span><span id="memoryV2Title">ذاكرة أنضف</span></h3>
           <p class="hint" id="memoryV2Hint"></p>
           <div class="export-row">
@@ -205,6 +223,18 @@
             <button type="button" id="exportIcsBtn" class="secondary-btn" data-i18n="reminderExportIcs">تصدير تقويم .ics</button>
             <h2 data-i18n="syncTitle">مزامنة الويب والموبايل</h2><p class="hint" data-i18n="syncHint"></p><p class="hint" data-i18n="privacyDeviceHint"></p>
             <div class="export-row"><button type="button" id="syncExportBtn" class="secondary-btn" data-i18n="syncExport">⬇ حزمة مزامنة</button></div>
+            <h2 id="syncServerTitle">سيرفر مزامنة خاص (اختياري)</h2>
+            <p class="hint" id="syncServerHint">لو مشغّل سيرفر Nemo بتاعك، سجّل وارفع/نزّل حزمة المزامنة من غير مفاتيح.</p>
+            <label><span>Server URL</span><input id="syncServerUrl" type="url" dir="ltr" placeholder="http://127.0.0.1:8787" /></label>
+            <label><span>Username</span><input id="syncUsername" type="text" dir="ltr" autocomplete="username" /></label>
+            <label><span>Password</span><input id="syncPassword" type="password" dir="ltr" autocomplete="current-password" /></label>
+            <div class="export-row">
+              <button type="button" id="syncRegisterBtn" class="secondary-btn">Register</button>
+              <button type="button" id="syncLoginBtn" class="secondary-btn">Login</button>
+              <button type="button" id="syncUploadBtn" class="secondary-btn">Upload</button>
+              <button type="button" id="syncDownloadBtn" class="secondary-btn">Download</button>
+            </div>
+            <p id="syncServerStatus" class="hint" dir="auto"></p>
             <h2 data-i18n="exportTitle">تصدير / استيراد بياناتي</h2>
             <p class="hint" data-i18n-html="exportHint"></p>
             <div class="export-row">
@@ -427,6 +457,9 @@
   <script src="memory-v2.js"></script>
   <script src="safety-actions.js"></script>
   <script src="media-verify.js"></script>
+  <script src="onboarding.js"></script>
+  <script src="oauth-connectors.js"></script>
+  <script src="custom-select.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

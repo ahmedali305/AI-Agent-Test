@@ -34,6 +34,11 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: ${{ matrix.command }}
+        env:
+          # Signing readiness: empty until Ahmed buys a certificate
+          # and adds these repo secrets. Unsigned meanwhile.
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}

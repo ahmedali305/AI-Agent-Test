@@ -1397,3 +1397,48 @@ body.settings-open .mic-status, body.settings-open .image-preview { display: non
 .settings-card[data-settings-section="connectors"] { gap: 10px; }
 .settings-card[data-settings-section="connectors"] .hint { font-size: 12.5px; line-height: 1.55; }
 .connector-row { min-height: 40px; }
+
+/* ===== v1.1.1 custom dropdowns (Ahmed: native popup white/invisible) ===== */
+.nemo-select-wrap{position:relative;display:inline-flex;max-width:100%}
+.settings .nemo-select-wrap,.curriculum-controls .nemo-select-wrap,
+.add-brain-row .nemo-select-wrap{flex:1;width:100%;min-width:0}
+.nemo-select-native{position:absolute!important;opacity:0!important;pointer-events:none!important;width:1px!important;height:1px!important;min-height:0!important;padding:0!important;border:0!important}
+.nemo-select-btn{display:inline-flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-width:0;padding:9px 11px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:#23263a;color:#f2f3f8;font:inherit;font-size:13px;cursor:pointer;text-align:start}
+.nemo-select-btn:hover{border-color:rgba(167,139,250,.65);background:#2a2e47}
+.nemo-select-btn:focus-visible{outline:2px solid rgba(124,108,255,.9);outline-offset:2px}
+.nemo-select-btn:disabled{opacity:.55;cursor:not-allowed}
+.nemo-select-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nemo-select-chevron{flex:none;opacity:.85}
+.settings .nemo-select-btn{min-height:44px;border-radius:12px;padding:10px 12px;font-size:13.5px}
+.mode-select + .nemo-select-btn,.nemo-select-wrap .mode-select{border-radius:999px}
+.terminal-bar .nemo-select-btn{background:#1e1e2e;padding:5px 9px;font-size:12px}
+.nemo-select-popup{position:fixed;z-index:9999;overflow-y:auto;padding:5px;border-radius:12px;border:1px solid rgba(167,139,250,.45);background:#1b1e2e;color:#f2f3f8;box-shadow:0 18px 44px rgba(0,0,0,.55);font-size:13.5px}
+.nemo-select-option{padding:9px 11px;border-radius:8px;color:#f2f3f8;background:transparent;cursor:pointer;line-height:1.45;white-space:normal;overflow-wrap:anywhere}
+.nemo-select-option:hover,.nemo-select-option.active{background:#3a3f63;color:#ffffff}
+.nemo-select-option.selected{background:#2563eb;color:#ffffff;font-weight:700}
+.nemo-select-option.selected:hover,.nemo-select-option.selected.active{background:#1d4ed8;color:#ffffff}
+.nemo-select-option.disabled{opacity:.45;cursor:not-allowed}
+/* Avatar drag: no float offset while held */
+body.dragging .orb{animation:none!important}
+
+/* v1.1.1 first-run onboarding */
+.onboard-backdrop{position:fixed;inset:0;z-index:9000;background:rgba(8,9,16,.72);display:flex;align-items:center;justify-content:center;padding:14px}
+.onboard-card{width:min(360px,100%);max-height:92vh;overflow-y:auto;background:#1b1e2e;color:#f2f3f8;border:1px solid rgba(167,139,250,.5);border-radius:20px;padding:20px;box-shadow:0 24px 60px rgba(0,0,0,.55)}
+.onboard-card h2{font-size:19px;margin:0 0 6px}
+.onboard-card .hint{margin:0 0 12px}
+.onboard-card label{display:block;font-size:13px;font-weight:700;margin:10px 0 5px}
+.onboard-card input,.onboard-card textarea{width:100%;padding:10px 12px;border-radius:12px;border:1px solid rgba(255,255,255,.16);background:#23263a;color:#f2f3f8;font:inherit;font-size:13.5px}
+.onboard-card textarea{min-height:58px;resize:vertical}
+.onboard-section{margin-top:14px;padding:11px;border:1px solid rgba(255,255,255,.1);border-radius:14px;background:rgba(255,255,255,.03)}
+.onboard-section h3{font-size:13.5px;margin:0 0 4px}
+.onboard-row{display:flex;gap:10px;margin-top:16px}
+.onboard-row button{flex:1;padding:11px 10px;border-radius:999px;cursor:pointer;font:700 14px/1.2 inherit}
+.onboard-save{border:1px solid rgba(124,92,255,.8);background:linear-gradient(135deg,#7c5cff,#2dd4bf);color:#fff}
+.onboard-skip{border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.07);color:#eceaff}
+.onboard-card{scrollbar-width:thin;scrollbar-color:#3a3f63 transparent;padding:16px}
+.onboard-card::-webkit-scrollbar{width:6px}
+.onboard-card::-webkit-scrollbar-thumb{background:#3a3f63;border-radius:999px}
+.onboard-card::-webkit-scrollbar-track{background:transparent}
+.onboard-card .nemo-select-wrap{width:100%}
+.onboard-card .nemo-select-btn{min-height:44px}
+.onboard-row{position:sticky;bottom:-16px;background:#1b1e2e;padding:10px 0 2px}

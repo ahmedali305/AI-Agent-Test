@@ -731,8 +731,45 @@ ipcMain.handle('window-move-by', (_e, dx, dy) => {
   const size = collapsed ? ORB : { width: b.width, height: b.height };
   const pos = clampPosition(b.x + Math.round(dx), b.y + Math.round(dy), size);
   win.setPosition(pos.x, pos.y);
-  // Correct any DPI growth from the move in the same call.
-  win.setSize(size.width, size.height);
+});
+/* v1.1.1 avatar drag (Ahmed: orb moves far from the mouse). Root
+   cause: incremental screenX deltas over async IPC + setSize on
+   every move — under Windows DPI scaling each step drifted and
+   deltas were lost/coalesced, so the orb lagged away from cursor.
+   Fix: absolute positioning. At grab, main records the cursor's
+   offset inside the window from the OS cursor point (same DIP
+   space as bounds); every move sets position = cursor - offset,
+   so the grabbed point stays exactly under the mouse. No resize
+   during drag; size re-forced once at drag end. */
+let orbDrag = null;
+ipcMain.handle('window-drag-start', (_e, point = {}) => {
+  if (!win) return null;
+  const cursor = (Number.isFinite(point.screenX) && (point.screenX || point.screenY))
+    ? { x: point.screenX, y: point.screenY }
+    : screen.getCursorScreenPoint();
+  const b = win.getBounds();
+  orbDrag = { grabDX: cursor.x - b.x, grabDY: cursor.y - b.y };
+  return { cursor, bounds: b, grabDX: orbDrag.grabDX, grabDY: orbDrag.grabDY };
+});
+ipcMain.on('window-drag-move', (_e, point = {}) => {
+  if (!win || !orbDrag) return;
+  const cursor = (Number.isFinite(point.screenX) && (point.screenX || point.screenY))
+    ? { x: point.screenX, y: point.screenY }
+    : screen.getCursorScreenPoint();
+  const b = win.getBounds();
+  const size = collapsed ? ORB : { width: b.width, height: b.height };
+  const pos = clampPosition(cursor.x - orbDrag.grabDX, cursor.y - orbDrag.grabDY, size);
+  win.setPosition(Math.round(pos.x), Math.round(pos.y));
+});
+ipcMain.handle('window-drag-end', () => {
+  const was = orbDrag; orbDrag = null;
+  if (win && collapsed) {
+    const b = win.getBounds();
+    if (b.width !== ORB.width || b.height !== ORB.height) {
+      win.setSize(ORB.width, ORB.height);
+    }
+  }
+  return { ok: Boolean(was), bounds: win ? win.getBounds() : null };
 });
 
 ipcMain.handle('set-collapsed', (_e, next) => {
@@ -936,14 +973,32 @@ function spawnWhisperChild() {
   return child;
 }
 function whisperRequest(msg) {
+  /* v1.1.1 anti-hang: a stuck ONNX worker must never freeze the
+     mic forever. Partial 25s, warm/download 10min, final 3min;
+     on timeout the worker is killed and respawns on next use. */
+  const timeoutMs = msg.type === 'warm' ? 600000
+    : msg.partial ? 25000 : 180000;
   return new Promise((resolve) => {
+    let settled = false;
+    let id = null;
+    const done = (r) => {
+      if (!settled) {
+        settled = true; clearTimeout(timer);
+        if (id !== null) whisperPending.delete(id);
+        resolve(r);
+      }
+    };
+    const timer = setTimeout(() => {
+      try { if (whisperChild && whisperPending.size <= 1) whisperChild.kill(); } catch (_) {}
+      done({ ok: false, code: 'timeout' });
+    }, timeoutMs);
     try {
       const child = spawnWhisperChild();
-      const id = ++whisperSeq;
-      whisperPending.set(id, { resolve });
+      id = ++whisperSeq;
+      whisperPending.set(id, { resolve: done });
       child.send({ ...msg, id, cacheDir: whisperCacheDir() });
     } catch (_) {
-      resolve({ ok: false, code: 'local-failed' });
+      done({ ok: false, code: 'local-failed' });
     }
   });
 }
@@ -958,7 +1013,7 @@ async function warmWhisper(quality) {
 function startPartialModelDownload() {
   if (partialDownloadStarted) return;
   partialDownloadStarted = true;
-  warmWhisper('fast').then((result) => {
+  warmWhisper('partial').then((result) => {
     if (!result || !result.ok) partialDownloadStarted = false; // retry next take
   });
 }
@@ -966,7 +1021,7 @@ function startPartialModelDownload() {
 ipcMain.handle('warm-local-whisper', async (_e, payload = {}) => {
   /* Warm only what is already downloaded — app launch must never
      trigger a surprise 250MB/1.1GB download. */
-  const quality = payload.quality === 'high' ? 'high' : 'fast';
+  const quality = ['high','partial'].includes(payload.quality) ? payload.quality : 'fast';
   if (!modelCached(quality) && !whisperReady.has(quality)) {
     return { ok: false, code: 'not-cached' };
   }
@@ -986,9 +1041,16 @@ ipcMain.handle('transcribe-local', async (_e, payload = {}) => {
        fast if cached/ready; else the selected model if THAT is
        cached (Ahmed had turbo from v0.4.5); else kick off the fast
        download in the background and say so in the recording bar. */
-    if (whisperReady.has('fast') || modelCached('fast')) quality = 'fast';
-    else if (quality && (whisperReady.has(quality) || modelCached(quality))) {
-      /* use already-downloaded selected model for the draft */
+    /* v1.1.1: prefer the small fast draft model (whisper-base).
+       While it downloads in background, draft with whatever is
+       already cached (fast, else selected) — never turbo by choice,
+       only as a temporary fallback, and never silent. */
+    if (whisperReady.has('partial') || modelCached('partial')) quality = 'partial';
+    else if (whisperReady.has('fast') || modelCached('fast')) {
+      quality = 'fast';
+      if (payload.online !== false) startPartialModelDownload();
+    } else if (quality && (whisperReady.has(quality) || modelCached(quality))) {
+      if (payload.online !== false) startPartialModelDownload();
     } else {
       if (payload.online !== false) startPartialModelDownload();
       return { ok: false, code: 'partial-downloading' };
@@ -999,6 +1061,7 @@ ipcMain.handle('transcribe-local', async (_e, payload = {}) => {
     language: payload.language || 'auto',
     quality, online: payload.online !== false,
     preferredLanguage: payload.preferredLanguage || null,
+    partial: Boolean(payload.partial),
   });
   if (result && result.ok) whisperReady.add(quality || 'high');
   /* Final-pass resilience: high model download/load failed but the
@@ -1076,12 +1139,27 @@ ipcMain.handle('local-vision-caption', async (_e, payload = {}) => {
     return { ok: false, code: 'bad-image' };
   }
   return new Promise((resolve) => {
+    let settled = false;
+    let id = null;
+    const done = (r) => {
+      if (!settled) {
+        settled = true; clearTimeout(timer);
+        if (id !== null) visionPending.delete(id);
+        resolve(r);
+      }
+    };
+    const timer = setTimeout(() => {
+      try { if (visionChild && visionPending.size <= 1) visionChild.kill(); } catch (_) {}
+      done({ ok: false, code: 'local-vision-failed', causeCode: 'timeout',
+        url: 'https://huggingface.co/' + LocalVision.MODEL.id,
+        message: 'vision worker timeout' });
+    }, 300000);
     try {
       const child = spawnVisionChild();
-      const id = ++visionSeq;
-      visionPending.set(id, { resolve });
+      id = ++visionSeq;
+      visionPending.set(id, { resolve: done });
       child.send({ id, dataUrl, cacheDir: visionCacheDir() });
-    } catch (err) { resolve({ ok: false, code: 'local-vision-failed',
+    } catch (err) { done({ ok: false, code: 'local-vision-failed',
       causeCode: String((err && err.code) || 'worker-send-failed'),
       url: 'https://huggingface.co/' + LocalVision.MODEL.id,
       message: String((err && err.message) || err).slice(0, 300) }); }
@@ -1521,7 +1599,7 @@ ipcMain.handle('download-update', async () => {
     const safeName = path.basename(asset.name).replace(/[^A-Za-z0-9._-]/g, '_');
     const dest = path.join(dir, safeName);
     const part = dest + '.part';
-    const res = await fetch(asset.url, { headers: { 'User-Agent': 'Nemo-AI' } });
+    const res = await fetch(asset.url, { headers: { 'User-Agent': 'Nemo-AI' }, signal: AbortSignal.timeout(900000) });
     if (!res.ok || !res.body) return { ok: false, error: 'GitHub ' + res.status };
     const total = Number(asset.size || res.headers.get('content-length') || 0);
     let transferred = 0; let lastPct = -1;
@@ -1594,3 +1672,58 @@ app.whenReady().then(() => {
   createWindow();
 });
 app.on('window-all-closed', () => app.quit());
+
+/* OAuth loopback callback (v1.1.1): listens ONLY on 127.0.0.1:8765
+   during a user-started connect, verifies state, exchanges the
+   code (PKCE + optional client secret for Google Desktop), stores
+   the token in userData (never in the repo/chat). */
+const http = require('http');
+ipcMain.handle('oauth-connect', async (_e, payload = {}) => {
+  const { provider, clientId, clientSecret, authUrl, tokenUrl, verifier, state } = payload;
+  if (!provider || !clientId || !authUrl || !tokenUrl || !verifier || !state) {
+    return { ok: false, code: 'missing-fields' };
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const server = http.createServer(async (req, res) => {
+      try {
+        const url = new URL(req.url, 'http://127.0.0.1:8765');
+        if (url.pathname !== '/oauth/callback') { res.writeHead(404); res.end(); return; }
+        const code = url.searchParams.get('code');
+        const returnedState = url.searchParams.get('state');
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<h2>Nemo AI</h2><p>Done — you can close this tab and return to Nemo.</p>');
+        if (returnedState !== state || !code) return done({ ok: false, code: 'state-mismatch' });
+        const body = new URLSearchParams({
+          client_id: clientId, code, code_verifier: verifier,
+          grant_type: 'authorization_code',
+          redirect_uri: 'http://127.0.0.1:8765/oauth/callback',
+        });
+        if (clientSecret) body.set('client_secret', clientSecret);
+        const tokenRes = await fetch(tokenUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+          body: body.toString(), signal: AbortSignal.timeout(20000),
+        });
+        const tokenJson = await tokenRes.json().catch(() => ({}));
+        if (!tokenRes.ok || !tokenJson.access_token) {
+          return done({ ok: false, code: 'token-exchange-failed', status: tokenRes.status });
+        }
+        const file = path.join(app.getPath('userData'), 'oauth-tokens.json');
+        let all = {};
+        try { all = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) {}
+        all[provider] = { ...tokenJson, savedAt: new Date().toISOString() };
+        fs.writeFileSync(file, JSON.stringify(all, null, 2), { mode: 0o600 });
+        done({ ok: true, provider });
+      } catch (err) { done({ ok: false, code: 'oauth-failed', message: String(err.message || err) }); }
+    });
+    const timer = setTimeout(() => done({ ok: false, code: 'oauth-timeout' }), 300000);
+    function done(result) {
+      if (settled) return; settled = true; clearTimeout(timer);
+      try { server.close(); } catch (_) {}
+      resolve(result);
+    }
+    server.on('error', (err) => done({ ok: false, code: 'callback-port-busy', message: String(err.message || err) }));
+    server.listen(8765, '127.0.0.1', () => { shell.openExternal(authUrl); });
+  });
+});

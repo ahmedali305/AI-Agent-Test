@@ -475,8 +475,8 @@
      started; paused recording never schedules; the first detected
      language locks for later partials + final (no flip-flop), while
      an explicit user language is always respected. */
-  const PARTIAL_MIN_AUDIO_MS = 1800; // v0.4.9: first draft after ~1.8s (was 3s + load + inference = nothing visible)
-  const PARTIAL_MIN_NEW_MS = 1500;   // then only with >=1.5s of new audio
+  const PARTIAL_MIN_AUDIO_MS = 900;  // v1.1.1: first draft after ~0.9s of speech (Ahmed: delay)
+  const PARTIAL_MIN_NEW_MS = 700;    // then every >=0.7s of new audio
   function createPartialScheduler({ minAudioMs = PARTIAL_MIN_AUDIO_MS,
     minNewMs = PARTIAL_MIN_NEW_MS } = {}) {
     let inFlight = false;
@@ -518,6 +518,9 @@
         lockedLanguage = null;
         unavailable = false;
       },
+      /* After committing a draft segment, restart audio accounting
+         without losing the locked language. */
+      resetAudio() { inFlight = false; lastStartedAudioMs = -Infinity; },
     };
   }
   /* Composer text while a live draft is showing: pre-recording base
@@ -549,6 +552,29 @@
       isPaused: () => segmentStartedAt === null,
       reset() { accumulatedMs = 0; segmentStartedAt = null; },
     };
+  }
+  /* v1.1.1 VAD helpers: RMS energy, trim leading silence (keep
+     200ms pre-roll so first consonant survives), cap partial audio
+     to a rolling window so inference cost stays flat on long takes. */
+  function rmsLevel(samples) {
+    if (!samples || !samples.length) return 0;
+    let sum = 0;
+    for (let i = 0; i < samples.length; i += 1) sum += samples[i] * samples[i];
+    return Math.sqrt(sum / samples.length);
+  }
+  function trimLeadingSilence(samples, sampleRate = 16000, threshold = 0.012) {
+    const input = samples instanceof Float32Array ? samples : Float32Array.from(samples || []);
+    const frame = Math.max(1, Math.floor(sampleRate * 0.03));
+    let start = 0;
+    while (start + frame <= input.length
+      && rmsLevel(input.subarray(start, start + frame)) < threshold) start += frame;
+    const preroll = Math.floor(sampleRate * 0.2);
+    return input.subarray(Math.max(0, start - preroll));
+  }
+  function partialWindow(samples, sampleRate = 16000, maxSeconds = 15) {
+    const input = samples instanceof Float32Array ? samples : Float32Array.from(samples || []);
+    const max = Math.floor(sampleRate * maxSeconds);
+    return input.length > max ? input.subarray(input.length - max) : input;
   }
   /* Downsample mono PCM (any rate) to 16kHz for Whisper partials.
      Simple averaging decimation — plenty for a draft transcript. */
@@ -626,7 +652,7 @@
     MIC_ENGINES, normalizeMicEngine, selectMicEngine,
     MIC_QUALITIES, normalizeMicQuality,
     PARTIAL_MIN_AUDIO_MS, PARTIAL_MIN_NEW_MS,
-    createPartialScheduler, composePartialText, createRecordingTimer,
+    createPartialScheduler, composePartialText, rmsLevel, trimLeadingSilence, partialWindow, createRecordingTimer,
     downsampleTo16k,
   };
 });

@@ -7,7 +7,7 @@ const Library = require('../src/library.js');
 const root = path.join(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
-assert.ok(['1.0.0','1.1.0'].includes(pkg.version), 'version is a known release');
+assert.ok(['1.0.0','1.1.0','1.1.1'].includes(pkg.version), 'version is a known release');
 assert.ok(pkg.dependencies['electron-updater'], 'electron-updater dependency');
 assert.strictEqual(pkg.build.publish[0].provider, 'github');
 assert.strictEqual(pkg.build.publish[0].owner, 'ahmedali305');
@@ -75,7 +75,7 @@ assert.ok(workflow.includes('gh release create') && workflow.includes('latest*.y
 assert.ok(workflow.includes('windows-latest') && workflow.includes('macos-latest') && workflow.includes('ubuntu-latest'));
 
 const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
-assert.ok(/Download Nemo AI v1\.[01]\.0/.test(readme));
+assert.ok(/Download Nemo AI v1\.\d+\.\d+/.test(readme))
 assert.ok(readme.includes('Private memory for every device'));
 assert.ok(readme.includes('unsigned'));
 assert.ok(fs.existsSync(path.join(root, 'RELEASE_NOTES_v1.0.0.md')));
